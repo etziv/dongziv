@@ -1,0 +1,46 @@
+[
+    {
+        "iconUrl": "https://www.google.com/s2/favicons?domain=anichin.moe&sz=%size%",
+        "fileHash": "sha256-44033ec710d48f3146112b1abafbff2e026135ca6e0e86de2462a27a4426d14d",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/etziv/zivstream-ext",
+        "fileSize": 224158,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "etziv"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "version": 6,
+        "internalName": "Dongziv",
+        "description": "Nonton donghua sub Indo dari beberapa sumber dalam satu katalog: judul yang sama digabung, episode saling melengkapi, server terbaik diutamakan.",
+        "url": "https://raw.githubusercontent.com/etziv/zivstream-ext/builds/Dongziv.cs3",
+        "name": "Dongziv"
+    },
+    {
+        "iconUrl": "https://www.google.com/s2/favicons?domain=tv14.lk21official.cc&sz=%size%",
+        "fileHash": "sha256-c3e007af81b487dfd7009a3c5b32cea5c82b3ad5204e5029bb71a44d514cf872",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/etziv/zivstream-ext",
+        "fileSize": 129380,
+        "status": 1,
+        "language": "id",
+        "authors": [
+            "etziv"
+        ],
+        "tvTypes": [
+            "Movie",
+            "AsianDrama",
+            "TvSeries"
+        ],
+        "version": 3,
+        "internalName": "LK21",
+        "description": "Nonton film, drama Asia dan serial barat sub Indo dari LK21 (lk21official + NontonDrama).",
+        "url": "https://raw.githubusercontent.com/etziv/zivstream-ext/builds/LK21.cs3",
+        "name": "LK21"
+    }
+]
