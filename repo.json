@@ -1,0 +1,8 @@
+{
+  "name": "Dongziv",
+  "description": "Ekstensi CloudStream khusus Anichin (donghua sub Indo) dengan semua server dari dropdown episode.",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/etziv/dongziv/builds/plugins.json"
+  ]
+}
