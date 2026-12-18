@@ -439,8 +439,8 @@ object AnichinExtractors {
             val path = s.optString("path").ifBlank { continue }
             val fileUrl = s.optString("url").trimEnd('/') + "/" + path
             val fileKey = md5Hex(path.substringAfterLast('/')).toByteArray()
-            val local = DecryptProxy.register(
-                DecryptProxy.Source(
+            val local = LocalProxy.register(
+                LocalProxy.Source(
                     url = fileUrl,
                     size = s.optLong("size", -1L),
                     key = fileKey,
@@ -479,8 +479,8 @@ object AnichinExtractors {
             }
             JSONObject(attr.removePrefix("MEGA").trimEnd('\u0000')).optString("n")
         }.getOrNull().orEmpty()
-        val local = DecryptProxy.register(
-            DecryptProxy.Source(
+        val local = LocalProxy.register(
+            LocalProxy.Source(
                 url = fileUrl,
                 size = reply.optLong("s", -1L),
                 key = k,

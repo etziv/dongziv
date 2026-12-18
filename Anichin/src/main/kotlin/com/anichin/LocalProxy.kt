@@ -1,5 +1,6 @@
 package com.anichin
 
+import android.util.Base64
 import com.lagradost.cloudstream3.app
 import okhttp3.Request
 import java.io.BufferedReader
@@ -17,11 +18,13 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Server HTTP kecil di 127.0.0.1 yang meneruskan request (termasuk Range) ke CDN
- * lalu mendekripsi AES-CTR bagian file yang terenkripsi sebelum dikirim ke player.
- * Dipakai untuk Abyss (64 KB pertama terenkripsi) dan Mega (seluruh file).
+ * Server HTTP kecil di 127.0.0.1 untuk dua keperluan:
+ *  - Video: meneruskan request (termasuk Range) ke CDN lalu mendekripsi AES-CTR bagian
+ *    file yang terenkripsi. Dipakai Abyss (64 KB pertama terenkripsi) dan Mega (seluruh file).
+ *  - Gambar: thumbnail episode dimuat CloudStream tanpa header, padahal gambar Anichin wajib
+ *    Referer; proxy menambahkannya. Hanya host yang diizinkan [imageReferer] yang dilayani.
  */
-object DecryptProxy {
+object LocalProxy {
     data class Source(
         val url: String,
         val size: Long,
@@ -52,6 +55,22 @@ object DecryptProxy {
         return socket.localPort
     }
 
+    /**
+     * Referer untuk host gambar yang boleh diproxy, atau null bila host tidak diizinkan.
+     * Diisi oleh provider; tanpa ini proxy gambar menolak semua request.
+     */
+    @Volatile
+    var imageReferer: (host: String) -> String? = { null }
+
+    private const val BROWSER_UA =
+        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+
+    /** URL lokal untuk gambar [target]; dipakai di field poster yang tidak mendukung header. */
+    fun imageUrl(target: String): String {
+        val token = Base64.encodeToString(target.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        return "http://127.0.0.1:${port()}/img/$token"
+    }
+
     fun register(source: Source): String {
         val id = UUID.randomUUID().toString().replace("-", "")
         sources[id] = source
@@ -66,6 +85,11 @@ object DecryptProxy {
             .associate { it.substringBefore(':').trim().lowercase() to it.substringAfter(':').trim() }
         val (method, path) = requestLine.split(' ').let { it.getOrElse(0) { "GET" } to it.getOrElse(1) { "/" } }
         val out = client.getOutputStream()
+        if (path.startsWith("/img/")) {
+            serveImage(path.removePrefix("/img/"), out)
+            out.flush()
+            return
+        }
         val source = sources[path.trim('/').substringBefore('.')]
         if (source == null) {
             out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
@@ -100,6 +124,29 @@ object DecryptProxy {
             stream(body.byteStream(), out, source, start)
         }
         out.flush()
+    }
+
+    private fun serveImage(token: String, out: OutputStream) {
+        val target = runCatching { String(Base64.decode(token, Base64.URL_SAFE)) }.getOrNull()
+        val host = target?.let { runCatching { java.net.URI(it).host }.getOrNull() }
+        val referer = host?.let(imageReferer)
+        if (target == null || referer == null || !target.startsWith("http")) {
+            out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            return
+        }
+        val request = Request.Builder().url(target).header("User-Agent", BROWSER_UA).header("Referer", referer).build()
+        app.baseClient.newCall(request).execute().use { res ->
+            val bytes = if (res.isSuccessful) res.body.bytes() else ByteArray(0)
+            val head = buildString {
+                append(if (res.isSuccessful) "HTTP/1.1 200 OK\r\n" else "HTTP/1.1 ${res.code} Error\r\n")
+                append("Content-Type: ${res.header("Content-Type") ?: "image/webp"}\r\n")
+                append("Content-Length: ${bytes.size}\r\n")
+                append("Cache-Control: public, max-age=604800\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            out.write(head.toByteArray(Charsets.ISO_8859_1))
+            out.write(bytes)
+        }
     }
 
     private fun stream(input: java.io.InputStream, out: OutputStream, source: Source, start: Long) {

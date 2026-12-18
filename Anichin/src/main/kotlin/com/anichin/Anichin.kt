@@ -87,6 +87,11 @@ class Anichin : MainAPI() {
 
     // ---------------------------------------------------------------- domain
 
+    init {
+        // Thumbnail episode lewat proxy lokal (CloudStream tidak mengirim header untuk gambar episode).
+        LocalProxy.imageReferer = { host -> if (domains.isKnownHost(host)) "$mainUrl/" else null }
+    }
+
     private fun rebase(url: String) = domains.rebase(url)
 
     /**
@@ -184,6 +189,13 @@ class Anichin : MainAPI() {
     private fun episodeNumber(text: String?): Int? =
         text?.let { Regex("""(\d+(?:\.\d+)?)""").find(it)?.groupValues?.get(1)?.toDoubleOrNull()?.toInt() }
 
+    /** "Judul Series Episode 05 Subtitle Indonesia" -> "Episode 05"; judul khusus dibiarkan. */
+    private fun shortEpisodeName(name: String?, series: String): String? = name
+        ?.replace(Regex("""(?i)\s*subtitle\s+indonesia\s*$"""), "")
+        ?.let { if (it.startsWith(series, ignoreCase = true)) it.substring(series.length) else it }
+        ?.trim(' ', '-', ':', '|')
+        ?.ifBlank { null }
+
     override suspend fun load(url: String): LoadResponse {
         val doc = fetch(url)
         // Halaman series punya .bigcontent + .eplister; halaman episode punya .single-info
@@ -221,6 +233,7 @@ class Anichin : MainAPI() {
             .firstOrNull { it.isNotBlank() && !it.startsWith("Tonton streaming", true) }
         val trailer = doc.selectFirst("a.trailerbutton")?.attr("href")
 
+        val seriesPoster = info.selectFirst("div.thumb")?.image()
         val episodeItems = if (isSeries) doc.select("div.eplister li a") else doc.select("div.episodelist li a")
         val episodes = episodeItems.mapNotNull { a ->
             val href = a.attr("href").ifBlank { return@mapNotNull null }
@@ -230,14 +243,16 @@ class Anichin : MainAPI() {
             val dateText = a.selectFirst("div.epl-date")?.text()
                 ?: a.selectFirst("div.playinfo span")?.text()?.substringAfter(" - ", "")
             newEpisode(fixUrl(href), initializer = {
-                name = epTitle
+                name = shortEpisodeName(epTitle, title)
                 episode = episodeNumber(numText) ?: episodeNumber(epTitle?.substringAfter("Episode", ""))
                 date = parseDate(dateText)
+                // Halaman episode punya thumbnail per episode; halaman series tidak.
+                posterUrl = (a.selectFirst("div.thumbnel")?.image() ?: seriesPoster)?.let { LocalProxy.imageUrl(it) }
             })
         }.reversed()
 
         return newAnimeLoadResponse(title, seriesUrl, type) {
-            posterUrl = info.selectFirst("div.thumb")?.image()
+            posterUrl = seriesPoster
             posterHeaders = imageHeaders
             this.year = year
             this.plot = plot

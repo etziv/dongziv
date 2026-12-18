@@ -19,7 +19,12 @@ Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream
 - Beranda: Episode Terbaru, Ongoing, Populer, Tamat, Movie.
 - Pencarian, detail series, dan daftar episode lengkap. Membuka episode dari beranda cukup satu request.
 - Semua server di dropdown episode diekstrak **paralel**. Server lambat/mati dihentikan setelah 10 detik sehingga tidak menahan server lain.
-- Domain otomatis: kalau `anichin.moe` tidak bisa diakses, domain terbaru dibaca dari `anichin.care` lalu disimpan.
+- Daftar episode dengan thumbnail per episode (lewat proxy lokal karena gambar Anichin wajib Referer).
+- Domain otomatis: kalau domain aktif tidak bisa diakses, plugin mencari domain baru dari `domains.json` di repo ini, halaman pengalih `anichin.care`, lalu daftar mirror. Domain yang ditemukan disimpan.
+
+## Kalau Anichin ganti domain
+
+Edit [`domains.json`](domains.json) di branch `main`, misalnya `{ "anichin": "https://anichin.baru" }`. Semua pengguna ikut pindah otomatis tanpa update plugin.
 
 ## Server yang didukung
 
