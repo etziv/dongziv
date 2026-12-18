@@ -1,8 +1,6 @@
 package com.anichin
 
 import android.util.Log
-import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
-import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.DubStatus
 import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.HomePageResponse
@@ -27,8 +25,6 @@ import com.lagradost.cloudstream3.newAnimeSearchResponse
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
@@ -38,7 +34,9 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 class Anichin : MainAPI() {
-    override var mainUrl = savedDomain() ?: DEFAULT_DOMAIN
+    override var mainUrl: String
+        get() = domains.current
+        set(value) = domains.update(value)
     override var name = "Anichin"
     override var lang = "id"
     override val hasMainPage = true
@@ -49,9 +47,6 @@ class Anichin : MainAPI() {
     companion object {
         const val DEFAULT_DOMAIN = "https://anichin.moe"
 
-        /** Landing page resmi yang selalu menunjuk ke domain Anichin terbaru. */
-        private const val LANDING_PAGE = "https://anichin.care/"
-        private const val DOMAIN_KEY = "ANICHIN_DOMAIN"
 
         /** Batas waktu satu server; server lambat/mati tidak menahan server lain. */
         private const val SERVER_TIMEOUT_MS = 10_000L
@@ -59,10 +54,24 @@ class Anichin : MainAPI() {
         private const val BROWSER_UA =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
-        private val domainLock = Mutex()
+        /** Halaman Anichin asli selalu punya div.listupd; halaman pengalih tidak. */
+        private fun isAnichinPage(doc: Document) = doc.selectFirst("div.listupd") != null
 
-        private fun savedDomain(): String? =
-            runCatching { getKey<String>(DOMAIN_KEY) }.getOrNull()?.takeIf { it.startsWith("http") }
+        private val domains by lazy {
+            DomainResolver(
+                site = "anichin",
+                default = DEFAULT_DOMAIN,
+                // Halaman pengalih resmi (anichin.dev/.club ikut mengarah ke anichin.care).
+                landingPages = listOf("https://anichin.care/", "https://anichin.dev/", "https://anichin.club/"),
+                // Domain lama/cadangan; yang diblokir ISP akan gagal cepat dan dilewati.
+                mirrors = listOf(
+                    "https://anichin.moe", "https://anichin.my.id", "https://anichin.vip", "https://anichin.top",
+                    "https://anichin.site", "https://anichin.xyz",
+                ),
+                isSitePage = ::isAnichinPage,
+                storageKey = "ANICHIN_DOMAIN",
+            )
+        }
     }
 
     override val mainPage = mainPageOf(
@@ -78,51 +87,20 @@ class Anichin : MainAPI() {
 
     // ---------------------------------------------------------------- domain
 
-    /** Ganti host URL Anichin lama (bookmark/riwayat) ke domain yang sedang aktif. */
-    private fun rebase(url: String): String {
-        if (!url.startsWith("http")) return mainUrl + "/" + url.removePrefix("/")
-        val uri = runCatching { URI(url) }.getOrNull() ?: return url
-        if (uri.host?.contains("anichin") != true) return url
-        val tail = url.substringAfter(uri.host).dropWhile { it == ':' || it.isDigit() }
-        return mainUrl + tail
-    }
-
-    private fun setDomain(origin: String) {
-        val clean = origin.trimEnd('/')
-        if (clean == mainUrl) return
-        mainUrl = clean
-        runCatching { setKey(DOMAIN_KEY, clean) }
-    }
-
-    /** Baca domain terbaru dari anichin.care. Mengembalikan true bila domain berubah. */
-    private suspend fun refreshDomain(failed: String): Boolean = domainLock.withLock {
-        if (mainUrl != failed) return@withLock true // sudah diperbarui oleh request lain
-        val html = runCatching { app.get(LANDING_PAGE, timeout = 20L).text }.getOrNull()
-            ?: return@withLock false
-        val found = Regex("""newDomain\s*=\s*['"](https?://[^'"]+)""").find(html)?.groupValues?.get(1)
-            ?: Regex("""http-equiv=["']refresh["'][^>]*url=(https?://[^"'>]+)""", RegexOption.IGNORE_CASE)
-                .find(html)?.groupValues?.get(1)
-            ?: Jsoup.parse(html).selectFirst("link[rel=canonical]")?.attr("href")
-            ?: return@withLock false
-        val origin = runCatching { URI(found).let { "${it.scheme}://${it.host}" } }.getOrNull()
-            ?: return@withLock false
-        if (origin == mainUrl) return@withLock false
-        setDomain(origin)
-        true
-    }
+    private fun rebase(url: String) = domains.rebase(url)
 
     /**
-     * Ambil halaman Anichin. Domain aktif dicoba dulu (cepat); anichin.care hanya
-     * dihubungi bila domain aktif gagal, lalu request diulang ke domain baru.
+     * Ambil halaman Anichin. Domain aktif dicoba dulu (cepat); pencarian domain baru
+     * (domains.json, anichin.care, mirror) hanya dilakukan bila domain aktif gagal.
      */
     private suspend fun fetch(url: String): Document {
         val domainUsed = mainUrl
         // Dua percobaan ke domain aktif dulu: gangguan jaringan sesaat jauh lebih sering
-        // daripada ganti domain, dan anichin.care sendiri lambat.
+        // daripada ganti domain.
         repeat(2) {
             tryFetch(url)?.let { return it }
         }
-        if (refreshDomain(domainUsed)) {
+        if (domains.refresh(domainUsed)) {
             tryFetch(url)?.let { return it }
         }
         throw ErrorLoadingException("Anichin tidak dapat diakses, coba lagi nanti")
@@ -132,11 +110,9 @@ class Anichin : MainAPI() {
         val res = runCatching { app.get(rebase(url), timeout = 15L) }.getOrNull() ?: return null
         if (!res.isSuccessful) return null
         val doc = res.document
-        if (doc.selectFirst("div#content, div.listupd, div.bigcontent, div.megavid") == null) return null
-        val finalHost = runCatching { URI(res.url).host }.getOrNull()
-        if (finalHost != null && finalHost.contains("anichin") && !mainUrl.contains(finalHost)) {
-            setDomain("https://$finalHost")
-        }
+        if (!isAnichinPage(doc)) return null
+        // Domain lama yang me-redirect ke domain baru: ikut pindah.
+        DomainResolver.origin(res.url)?.takeIf { it != mainUrl }?.let { domains.update(it) }
         return doc
     }
 
