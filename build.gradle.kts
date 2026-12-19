@@ -44,6 +44,9 @@ subprojects {
     android {
         namespace = "com.anichin"
 
+        // Kode bersama semua plugin (DomainResolver, LocalProxy); tiap .cs3 berisi salinannya sendiri.
+        sourceSets.getByName("main").java.srcDir(rootProject.file("common/src/main/kotlin"))
+
         defaultConfig {
             minSdk = 21
             compileSdkVersion(35)

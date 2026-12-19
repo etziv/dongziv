@@ -1,4 +1,4 @@
-package com.anichin
+package com.dongziv.common
 
 import android.util.Log
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
@@ -31,6 +31,8 @@ class DomainResolver(
     private val landingPages: List<String> = emptyList(),
     private val mirrors: List<String> = emptyList(),
     private val isSitePage: (Document) -> Boolean,
+    /** Link di halaman pengalih/hub yang cocok pola ini ikut dijadikan kandidat (mis. Regex("nontondrama")). */
+    private val hintPattern: Regex? = null,
     storageKey: String = "DONGZIV_DOMAIN_${site.uppercase()}",
 ) {
     companion object {
@@ -104,22 +106,29 @@ class DomainResolver(
     /** domains.json: { "anichin": "https://..." } atau { "anichin": ["https://...", ...] } */
     private suspend fun fromRemote(): List<String> = runCatching {
         val json = JSONObject(app.get(REMOTE_DOMAINS, timeout = 10L).text)
-        when (val value = json.opt(site)) {
+        val value: Any? = json.opt(site)
+        when (value) {
             is String -> listOf(value)
             is org.json.JSONArray -> (0 until value.length()).map { value.getString(it) }
             else -> emptyList()
         }
     }.getOrDefault(emptyList())
 
-    /** Halaman pengalih: newDomain = '...', meta refresh, atau canonical. */
+    /** Halaman pengalih/hub: newDomain = '...', meta refresh, canonical, atau link berpola [hintPattern]. */
     private suspend fun fromLanding(url: String): List<String> = runCatching {
-        val html = app.get(url, timeout = 15L).text
+        val res = app.get(url, timeout = 15L) // redirect HTTP ikut diikuti
+        val html = res.text
+        val patternLinks = hintPattern?.let { pattern ->
+            Regex("""href=["'](https?://[^"'#]+)""").findAll(html).map { it.groupValues[1] }
+                .filter { pattern.containsMatchIn(it) }.toList()
+        }.orEmpty()
         listOfNotNull(
+            res.url.takeIf { hintPattern?.containsMatchIn(it) == true },
             Regex("""newDomain\s*=\s*['"](https?://[^'"]+)""").find(html)?.groupValues?.get(1),
             Regex("""http-equiv=["']refresh["'][^>]*url=(https?://[^"'>\s]+)""", RegexOption.IGNORE_CASE)
                 .find(html)?.groupValues?.get(1),
             Jsoup.parse(html).selectFirst("link[rel=canonical]")?.attr("href")?.takeIf { it.startsWith("http") },
-        )
+        ) + patternLinks
     }.getOrDefault(emptyList())
 
     /** Kembalikan origin akhir (setelah redirect) bila halamannya halaman situs ini. */

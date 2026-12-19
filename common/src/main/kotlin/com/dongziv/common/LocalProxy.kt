@@ -1,4 +1,4 @@
-package com.anichin
+package com.dongziv.common
 
 import android.util.Base64
 import com.lagradost.cloudstream3.app
@@ -36,7 +36,7 @@ object LocalProxy {
     )
 
     private val sources = ConcurrentHashMap<String, Source>()
-    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "anichin-proxy").apply { isDaemon = true } }
+    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "dongziv-proxy").apply { isDaemon = true } }
 
     @Volatile
     private var server: ServerSocket? = null

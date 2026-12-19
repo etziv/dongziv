@@ -1,5 +1,8 @@
 package com.anichin
 
+import com.dongziv.common.DomainResolver
+import com.dongziv.common.LocalProxy
+
 import android.util.Base64
 import android.util.Log
 import com.lagradost.cloudstream3.SubtitleFile
