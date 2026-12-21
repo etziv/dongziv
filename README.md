@@ -49,7 +49,7 @@ Server yang memang sudah mati di sisi host (StreamSB, Fembed, short.icu, turbovi
 
 - Beranda: Terbaru, Drama Asia, Serial Barat, Drama Korea, Drama China, Populer, Rating Tertinggi. Pencarian lewat API pencarian situs.
 - Detail series lengkap dengan season/episode, pemeran, trailer.
-- Server: **P2P** (HLS dari playcdn.de) dan **HYDRAX** (Abyss, sampai 1080p; video Abyss format lama belum didukung).
+- Server: **P2P** (HLS dari playcdn.de) dan **HYDRAX** (Abyss, sampai 1080p, termasuk video Abyss format lama yang diambil per potongan 2 MB).
   **CAST** (Byse) dan halaman **Download** memakai captcha di sisi situs, jadi tidak diambil otomatis.
 - Domain otomatis: `domains.json`, halaman pengalih resmi LK21 (`/nontondrama`, berisi daftar domain), `dramamu.lk21.de`, dan mirror `tvN.nontondrama.vip` / `tvN.layanfilem.my`.
 

@@ -35,7 +35,19 @@ object LocalProxy {
         val headers: Map<String, String>,
     )
 
+    /**
+     * File yang dilayani CDN per potongan berukuran tetap (Abyss format lama): potongan ke-i
+     * ada di [urls](i) (beberapa host cadangan), isinya plaintext.
+     */
+    class Chunked(
+        val size: Long,
+        val chunkSize: Long,
+        val headers: Map<String, String>,
+        val urls: (index: Long) -> List<String>,
+    )
+
     private val sources = ConcurrentHashMap<String, Source>()
+    private val chunkedSources = ConcurrentHashMap<String, Chunked>()
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "dongziv-proxy").apply { isDaemon = true } }
 
     @Volatile
@@ -71,6 +83,12 @@ object LocalProxy {
         return "http://127.0.0.1:${port()}/img/$token"
     }
 
+    fun register(source: Chunked): String {
+        val id = UUID.randomUUID().toString().replace("-", "")
+        chunkedSources[id] = source
+        return "http://127.0.0.1:${port()}/$id.mp4"
+    }
+
     fun register(source: Source): String {
         val id = UUID.randomUUID().toString().replace("-", "")
         sources[id] = source
@@ -90,15 +108,21 @@ object LocalProxy {
             out.flush()
             return
         }
-        val source = sources[path.trim('/').substringBefore('.')]
+        val id = path.trim('/').substringBefore('.')
+        val range = headers["range"]?.let { Regex("""bytes=(\d*)-(\d*)""").find(it) }
+        val start = range?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val requestedEnd = range?.groupValues?.get(2)?.toLongOrNull()
+
+        chunkedSources[id]?.let { chunked ->
+            serveChunked(chunked, method, start, requestedEnd, range != null, out)
+            out.flush()
+            return
+        }
+        val source = sources[id]
         if (source == null) {
             out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
             return
         }
-
-        val range = headers["range"]?.let { Regex("""bytes=(\d*)-(\d*)""").find(it) }
-        val start = range?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-        val requestedEnd = range?.groupValues?.get(2)?.toLongOrNull()
 
         val upstream = Request.Builder().url(source.url).apply {
             source.headers.forEach { (k, v) -> header(k, v) }
@@ -124,6 +148,67 @@ object LocalProxy {
             stream(body.byteStream(), out, source, start)
         }
         out.flush()
+    }
+
+    private fun serveChunked(
+        source: Chunked,
+        method: String,
+        start: Long,
+        requestedEnd: Long?,
+        partial: Boolean,
+        out: OutputStream,
+    ) {
+        if (start >= source.size) {
+            out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */${source.size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            return
+        }
+        val end = minOf(requestedEnd ?: (source.size - 1), source.size - 1)
+        val head = buildString {
+            append(if (partial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+            append("Content-Type: video/mp4\r\n")
+            append("Accept-Ranges: bytes\r\n")
+            append("Content-Length: ${end - start + 1}\r\n")
+            if (partial) append("Content-Range: bytes $start-$end/${source.size}\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        out.write(head.toByteArray(Charsets.ISO_8859_1))
+        if (method.equals("HEAD", true)) return
+
+        val buffer = ByteArray(64 * 1024)
+        var index = start / source.chunkSize
+        while (index * source.chunkSize <= end) {
+            val chunkStart = index * source.chunkSize
+            val from = maxOf(start, chunkStart) - chunkStart
+            val to = minOf(end, chunkStart + source.chunkSize - 1) - chunkStart
+            var done = false
+            // Host cadangan dicoba bila satu host gagal sebelum mengirim data.
+            for (url in source.urls(index)) {
+                val request = Request.Builder().url(url).apply {
+                    source.headers.forEach { (k, v) -> header(k, v) }
+                    header("Range", "bytes=$from-$to")
+                }.build()
+                val ok = runCatching {
+                    app.baseClient.newCall(request).execute().use { res ->
+                        if (!res.isSuccessful) return@use false
+                        val input = res.body.byteStream()
+                        var remaining = to - from + 1
+                        while (remaining > 0) {
+                            val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                            remaining -= read
+                        }
+                        true
+                    }
+                }.getOrDefault(false)
+                if (ok) {
+                    done = true
+                    break
+                }
+            }
+            if (!done) return // koneksi diputus; player mencoba ulang dari offset terakhir
+            index++
+        }
     }
 
     private fun serveImage(token: String, out: OutputStream) {
