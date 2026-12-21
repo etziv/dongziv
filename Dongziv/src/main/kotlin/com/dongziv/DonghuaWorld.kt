@@ -6,6 +6,8 @@ import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
@@ -38,6 +40,8 @@ object DonghuaWorld {
         val type: String?,
         val status: String?,
         val year: Int?,
+        val alt: String?,
+        val released: String?,
         val episodes: List<Episode>,
     )
 
@@ -58,6 +62,24 @@ object DonghuaWorld {
         val poster = img?.attr("data-src")?.ifBlank { null } ?: img?.attr("src")
         return Card(pathOf(link.absUrl("href").ifBlank { link.attr("href") }), title, poster?.takeIf { it.startsWith("http") },
             selectFirst("div.typez")?.text())
+    }
+
+    private val catalogLock = Mutex()
+    private var catalogCache: List<Pair<String, String>> = emptyList()
+    private var catalogAt = 0L
+
+    /** (title, path) of every series from /anime/list-mode/ (one request, cached 1 h). */
+    suspend fun catalog(): List<Pair<String, String>> = catalogLock.withLock {
+        if (catalogCache.isNotEmpty() && System.currentTimeMillis() - catalogAt < 60 * 60 * 1000L) return catalogCache
+        val fresh = runCatching {
+            page("$BASE/anime/list-mode/").select("div.soralist a.series[href]")
+                .map { it.text().trim() to pathOf(it.absUrl("href").ifBlank { it.attr("href") }) }
+        }.getOrDefault(emptyList())
+        if (fresh.isNotEmpty()) {
+            catalogCache = fresh
+            catalogAt = System.currentTimeMillis()
+        }
+        catalogCache
     }
 
     /** Series cards of the update-ordered listing (30 per page); [type] is the site's filter value, e.g. "ai donghua". */
@@ -92,6 +114,8 @@ object DonghuaWorld {
             type = spe["type"],
             status = spe["status"],
             year = spe["released"]?.let { Regex("""\d{4}""").find(it)?.value?.toIntOrNull() },
+            alt = info.selectFirst("span.alter")?.text()?.trim()?.ifBlank { null },
+            released = spe["released"],
             episodes = episodes,
         )
     }

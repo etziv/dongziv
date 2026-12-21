@@ -2,6 +2,7 @@ package com.dongziv
 
 import com.dongziv.common.DomainResolver
 import com.dongziv.common.LocalProxy
+import com.dongziv.common.DonghuaMatcher
 import com.dongziv.common.TitleMatcher
 
 import android.util.Log
@@ -134,7 +135,18 @@ class Dongziv : MainAPI() {
         throw ErrorLoadingException("Anichin tidak dapat diakses, coba lagi nanti")
     }
 
+    /** Listing pages (home sections, list-mode) kept 10 min in memory: reopening home is instant. */
+    private val pageCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Document>>()
+
+    private fun isListing(url: String) = url.trimEnd('/') == mainUrl || "/page/" in url || "/anime/?" in url || url.contains("list-mode")
+
     private suspend fun tryFetch(url: String): Document? {
+        val cached = pageCache[url]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60 * 1000L }?.second
+        if (cached != null) return cached.clone()
+        return tryFetchNetwork(url)?.also { if (isListing(url)) pageCache[url] = System.currentTimeMillis() to it.clone() }
+    }
+
+    private suspend fun tryFetchNetwork(url: String): Document? {
         val res = runCatching { app.get(rebase(url), timeout = 15L) }.getOrNull() ?: return null
         if (!res.isSuccessful) return null
         val doc = res.document
@@ -202,14 +214,16 @@ class Dongziv : MainAPI() {
             addSub(latestEpisode)
         }
 
-    /** Judul DonghuaFast yang tidak punya padanan di Anichin (grup harian, lalu pencocokan judul). */
+    /**
+     * Judul DonghuaFast yang tidak punya padanan di Anichin. Dengan matches.json cukup grupnya (tanpa unduh daftar
+     * Anichin dan tanpa pencocokan di HP, D-007); tanpa file itu baru pencocokan judul.
+     */
     private suspend fun donghuaFastOnly(): List<DonghuaFast.Title> {
         val matches = Matches.index()
+        val catalog = DonghuaFast.catalog()
+        if (!matches.isEmpty) return catalog.filter { matches.donghuafast(it.id)?.anichin == null }
         val index = anichinIndex()
-        return DonghuaFast.catalog().filter { df ->
-            val group = matches.donghuafast(df.id)
-            if (group != null) group.anichin == null else TitleMatcher.best(df.title, index) { it.first } == null
-        }
+        return catalog.filter { df -> TitleMatcher.best(df.title, index) { it.first } == null }
     }
 
     private fun DonghuaWorld.Card.toSearchResult(): SearchResponse =
@@ -221,7 +235,31 @@ class Dongziv : MainAPI() {
         return (group.anichin == null && group.donghuafast == null) || !group.dwSameNumbering
     }
 
+    private fun SearchResponse.toCacheItem(): HomeCache.Item = HomeCache.Item(
+        name, url, posterUrl, (type ?: TvType.Anime).name,
+        (this as? com.lagradost.cloudstream3.AnimeSearchResponse)?.episodes?.get(DubStatus.Subbed), posterHeaders.orEmpty(),
+    )
+
+    private fun HomeCache.Item.toSearchResponse(): SearchResponse =
+        newAnimeSearchResponse(name, url, runCatching { TvType.valueOf(type) }.getOrDefault(TvType.Anime)) {
+            posterUrl = poster
+            posterHeaders = headers.ifEmpty { null }
+            addSub(episode)
+        }
+
+    /** Page 1 of each section comes from [HomeCache] when saved, so opening the app needs no network at all. */
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (page > 1) return fetchMainPage(page, request)
+        val cached = HomeCache.get(request.data) {
+            HomeCache.put(request.data, fetchMainPage(1, request).items.flatMap { it.list }.map { it.toCacheItem() })
+        }
+        if (cached != null) return newHomePageResponse(request.name, cached.map { it.toSearchResponse() }, hasNext = true)
+        return fetchMainPage(1, request).also { res ->
+            HomeCache.put(request.data, res.items.flatMap { it.list }.map { it.toCacheItem() })
+        }
+    }
+
+    private suspend fun fetchMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         if (request.data == DONGHUAFAST_SECTION) {
             val items = if (page <= 1) donghuaFastOnly().map { it.toSearchResult() } else emptyList()
             return newHomePageResponse(request.name, items, hasNext = false)
@@ -361,6 +399,71 @@ class Dongziv : MainAPI() {
             withTimeoutOrNull(8_000L) { runCatching { DonghuaWorld.series(path) }.getOrNull() }
         }
 
+    private fun DonghuaWorld.Series.toMatchInfo() = DonghuaMatcher.Info(
+        site = "donghuaworld",
+        title = title,
+        alt = alt,
+        synopsis = DonghuaMatcher.cleanSynopsis(synopsis, title),
+        type = type,
+        releaseDate = released,
+        latestEpisode = episodes.mapNotNull { it.number }.maxOrNull(),
+        firstEpisode = episodes.mapNotNull { it.number }.minOrNull(),
+    )
+
+    private fun DonghuaFast.Title.toMatchInfo() = DonghuaMatcher.Info(
+        site = "donghuafast",
+        title = title,
+        synopsis = DonghuaMatcher.cleanSynopsis(synopsis, title),
+        type = type,
+        latestEpisode = latestEpisode,
+    )
+
+    /** Same tolerance as tools/matcher: latest episodes within max(3, 25 %). */
+    private fun sameNumbering(main: Int?, other: Int?): Boolean {
+        if (main == null || other == null) return false
+        return kotlin.math.abs(main - other) <= maxOf(3, (maxOf(main, other) * 0.25).toInt())
+    }
+
+    /**
+     * D-007: an Anichin title missing from matches.json is matched once with rule H (no catalog-wide character names,
+     * so it never merges wrongly) and the result is kept in [MatchCache]; a "no match" is retried only after the
+     * other sites' catalogs grew. DonghuaFast is checked against its whole catalog (one cached request); DonghuaWorld
+     * opens at most 4 closest titles, 3 s in total. A timeout is never cached as "no match".
+     */
+    private suspend fun onDeviceGroup(anichinPath: String, self: DonghuaMatcher.Info): Matches.Group? = coroutineScope {
+        val dfCatalogDeferred = async { runCatching { DonghuaFast.catalog() }.getOrDefault(emptyList()) }
+        val dwCatalog = runCatching { DonghuaWorld.catalog() }.getOrDefault(emptyList())
+        val dfCatalog = dfCatalogDeferred.await()
+        val path = Matches.normalize(anichinPath)
+        MatchCache.get("anichin", path)?.takeIf { MatchCache.isFresh(it, dwCatalog.size, dfCatalog.size) }
+            ?.let { return@coroutineScope it.group }
+
+        val started = System.currentTimeMillis()
+        val me = DonghuaMatcher.prepare(self)
+        val names = DonghuaMatcher.nameIndex(emptyList())
+        val df = dfCatalog.firstOrNull { DonghuaMatcher.matches(me, DonghuaMatcher.prepare(it.toMatchInfo()), names) }
+
+        val shortlist = dwCatalog.map { it to TitleMatcher.score(self.title, it.first) }
+            .filter { it.second >= 0.5 }.sortedByDescending { it.second }.take(4).map { it.first.second }
+        val fetched = withTimeoutOrNull(3_000L) {
+            shortlist.amap { p -> runCatching { DonghuaWorld.series(p) }.getOrNull() }
+        }
+        val dw = fetched.orEmpty().filterNotNull()
+            .firstOrNull { DonghuaMatcher.matches(me, DonghuaMatcher.prepare(it.toMatchInfo()), names) }
+
+        val group = if (df == null && dw == null) null else Matches.Group(
+            anichin = path,
+            donghuafast = df?.id,
+            donghuaworld = dw?.path,
+            dwSameNumbering = dw != null && sameNumbering(self.latestEpisode, dw.episodes.mapNotNull { it.number }.maxOrNull()),
+        )
+        Log.i(name, "Cocokkan ${self.title}: DF=${df?.title} DW=${dw?.title} (${shortlist.size} kandidat, ${System.currentTimeMillis() - started} ms)")
+        if (group != null || (fetched != null && dwCatalog.isNotEmpty() && dfCatalog.isNotEmpty())) {
+            MatchCache.put("anichin", path, MatchCache.Entry(group, dwCatalog.size, dfCatalog.size))
+        }
+        group
+    }
+
     private fun statusOf(text: String?) = when {
         text == null -> null
         text.contains("ongoing", true) -> ShowStatus.Ongoing
@@ -410,9 +513,6 @@ class Dongziv : MainAPI() {
 
     private suspend fun loadAnichin(url: String, preset: Matches.Group?): LoadResponse = coroutineScope {
         // Katalog DonghuaFast hanya perlu untuk pencocokan di perangkat (tanpa grup harian).
-        val catalogDeferred = async {
-            if (preset != null) emptyList() else runCatching { DonghuaFast.catalog() }.getOrDefault(emptyList())
-        }
         val matches = Matches.index()
         val doc = fetch(url)
         // Halaman series punya .bigcontent + .eplister; halaman episode punya .single-info
@@ -470,10 +570,23 @@ class Dongziv : MainAPI() {
         }.reversed()
 
         // Sumber lain (penomoran episode sama), diambil paralel: DonghuaFast lalu DonghuaWorld.
-        val dfId = group?.donghuafast
-            ?: if (group == null) TitleMatcher.best(title, catalogDeferred.await()) { it.title }?.id else null
+        // Judul yang belum ada di matches.json: dicocokkan sekali di HP (D-007).
+        val sources = group ?: onDeviceGroup(
+            java.net.URI(seriesUrl).path,
+            DonghuaMatcher.Info(
+                site = "anichin",
+                title = title,
+                alt = info.selectFirst("span.alter")?.text(),
+                synopsis = DonghuaMatcher.cleanSynopsis(plot, title),
+                type = spe["tipe"] ?: spe["type"],
+                releaseDate = spe["tanggal rilis"] ?: spe["released"],
+                latestEpisode = episodes.mapNotNull { it.episode }.maxOrNull(),
+                firstEpisode = episodes.mapNotNull { it.episode }.minOrNull(),
+            ),
+        )
+        val dfId = sources?.donghuafast
         val dfDeferred = async { dfId?.let { withTimeoutOrNull(8_000L) { runCatching { DonghuaFast.anime(it) }.getOrNull() } } }
-        val dwDeferred = async { donghuaWorldFor(group) }
+        val dwDeferred = async { donghuaWorldFor(sources) }
         val poster = seriesPoster?.let { LocalProxy.imageUrl(it) }
         val merged = attach(attach(episodes, dfDeferred.await()?.refs().orEmpty(), "d", poster), dwDeferred.await()?.refs().orEmpty(), "w", poster)
 
@@ -545,12 +658,18 @@ class Dongziv : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val collected = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
-        collectLinks(data, subtitleCallback) { collected.add(it) }
-        synchronized(collected) { collected.toList() }
-            .sortedWith(compareBy<ExtractorLink>({ serverRank(it) }, { -it.quality }, { stability(it) }))
+        // OK.ru and Rumble go out at once: CloudStream shows "Skip loading" and, with source priority 10, starts
+        // playing without waiting for the slowest server. The rest is emitted sorted when every server finished.
+        var found = false
+        val rest = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
+        collectLinks(data, subtitleCallback) { link ->
+            found = true
+            if (serverRank(link) <= 1) callback(link) else rest.add(link)
+        }
+        synchronized(rest) { rest.toList() }
+            .sortedWith(compareBy<ExtractorLink>({ -it.quality }, { stability(it) }))
             .forEach(callback)
-        return collected.isNotEmpty()
+        return found
     }
 
     private suspend fun collectLinks(

@@ -89,10 +89,11 @@ object AnichinExtractors {
         type: ExtractorLinkType? = null,
         headers: Map<String, String> = emptyMap(),
         emit: Emit,
+        source: String = label,
     ) {
         val linkType = type ?: if (url.contains(".m3u8") || url.contains("/hls")) ExtractorLinkType.M3U8
         else ExtractorLinkType.VIDEO
-        emit(newExtractorLink(label, label, url, linkType) {
+        emit(newExtractorLink(source, label, url, linkType) {
             this.referer = referer.orEmpty()
             this.quality = quality
             this.headers = headers
@@ -174,6 +175,16 @@ object AnichinExtractors {
 
     // ---------------------------------------------------------------- OK.ru
 
+    /** One source name per family, so a single CloudStream source priority applies to all of them. */
+    const val OKRU = "OK.ru"
+    const val RUMBLE = "Rumble"
+
+    /** Site labels vary ("Okru", "OK.RU [NO OP-ED]", "DonghuaFast · OK.ru"); keep the prefix and the no-op-ed hint. */
+    private fun okName(label: String): String {
+        val prefix = label.substringBefore(" · ", "").let { if (it.isBlank()) "" else "$it · " }
+        return prefix + OKRU + if (Regex("""(?i)op\W*ed""").containsMatchIn(label)) " (No OP-ED)" else ""
+    }
+
     private suspend fun okru(label: String, url: String, emit: Emit) {
         val id = Regex("""video(?:embed)?/(\d+)""").find(url)?.groupValues?.get(1) ?: return
         val doc = app.get("https://ok.ru/videoembed/$id", headers = mapOf("User-Agent" to UA), timeout = TIMEOUT).document
@@ -189,11 +200,11 @@ object AnichinExtractors {
             val v = videos.getJSONObject(i)
             val quality = names[v.optString("name")] ?: continue
             if (quality < 360) continue
-            link(label, v.getString("url"), "https://ok.ru/", quality, ExtractorLinkType.VIDEO, headers, emit)
+            link(okName(label), v.getString("url"), "https://ok.ru/", quality, ExtractorLinkType.VIDEO, headers, emit, OKRU)
         }
         // HLS sebagai cadangan (kualitas Unknown, jadi diurutkan setelah MP4).
         meta.optString("hlsManifestUrl").takeIf { it.isNotBlank() }?.let {
-            link("$label (auto)", it, "https://ok.ru/", Qualities.Unknown.value, ExtractorLinkType.M3U8, headers, emit)
+            link("${okName(label)} (auto)", it, "https://ok.ru/", Qualities.Unknown.value, ExtractorLinkType.M3U8, headers, emit, OKRU)
         }
     }
 
@@ -289,13 +300,13 @@ object AnichinExtractors {
             .findAll(page).map { it.groupValues[1].toInt() to it.groupValues[2] }.toMap()
         if (tar.isNotEmpty()) {
             tar.toSortedMap(compareByDescending { it }).forEach { (q, u) ->
-                link(label, u, "https://rumble.com/", q, ExtractorLinkType.M3U8, emit = emit)
+                link(label, u, "https://rumble.com/", q, ExtractorLinkType.M3U8, emit = emit, source = RUMBLE)
             }
             return
         }
         Regex(""""(\d{3,4})":\{"url":"(https://[^"]+?\.mp4[^"]*)","meta":\{[^}]*"h":(\d+)""").findAll(page)
             .filter { it.groupValues[3].toInt() >= 240 }
-            .forEach { link(label, it.groupValues[2], "https://rumble.com/", it.groupValues[1].toInt(), ExtractorLinkType.VIDEO, emit = emit) }
+            .forEach { link(label, it.groupValues[2], "https://rumble.com/", it.groupValues[1].toInt(), ExtractorLinkType.VIDEO, emit = emit, source = RUMBLE) }
     }
 
     /**
@@ -323,9 +334,9 @@ object AnichinExtractors {
         }.orEmpty()
         val tar = qualities("tar")
         if (tar.isNotEmpty()) {
-            tar.forEach { (q, u) -> link(label, u, null, q, ExtractorLinkType.M3U8, emit = emit) }
+            tar.forEach { (q, u) -> link(label, u, null, q, ExtractorLinkType.M3U8, emit = emit, source = RUMBLE) }
         } else {
-            qualities("mp4").forEach { (q, u) -> link(label, u, null, q, ExtractorLinkType.VIDEO, emit = emit) }
+            qualities("mp4").forEach { (q, u) -> link(label, u, null, q, ExtractorLinkType.VIDEO, emit = emit, source = RUMBLE) }
         }
         data.optJSONObject("cc")?.let { cc ->
             cc.keys().forEach { lang ->

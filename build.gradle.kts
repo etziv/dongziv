@@ -46,6 +46,9 @@ subprojects {
 
         // Kode bersama semua plugin (DomainResolver, LocalProxy); tiap .cs3 berisi salinannya sendiri.
         sourceSets.getByName("main").java.srcDir(rootProject.file("common/src/main/kotlin"))
+        // JVM unit tests of the common code (junit is test-only: it never reaches the .cs3).
+        sourceSets.getByName("test").java.srcDir(rootProject.file("common/src/test/kotlin"))
+        sourceSets.getByName("test").resources.srcDir(rootProject.file("common/src/test/resources"))
 
         defaultConfig {
             minSdk = 21
@@ -73,6 +76,7 @@ subprojects {
     dependencies {
         val cloudstream by configurations
         val implementation by configurations
+        val testImplementation by configurations
 
         // Stubs for all cloudstream classes
         cloudstream("com.lagradost:cloudstream3:pre-release")
@@ -88,6 +92,8 @@ subprojects {
         implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.13.1") // JSON Parser
         implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
         implementation("org.jspecify:jspecify:1.0.0")
+
+        testImplementation("junit:junit:4.13.2")
     }
 }
 
