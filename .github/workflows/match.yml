@@ -1,0 +1,64 @@
+name: Match titles
+
+# Daily cross-site title groups for the Dongziv plugin (contract: matches.json, branch "data").
+# Pushes to "data" never start build.yml (it runs on main/master only, and GITHUB_TOKEN pushes start no workflow).
+on:
+  schedule:
+    - cron: "0 20 * * *"   # 03:00 WIB
+  workflow_dispatch:
+
+concurrency:
+  group: "match"
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/matcher/requirements.txt
+
+      - name: Install
+        run: pip install -r tools/matcher/requirements.txt
+
+      - name: Test
+        working-directory: tools/matcher
+        run: python -m unittest -v test_rules
+
+      - name: Checkout data branch
+        run: |
+          if git ls-remote --exit-code --heads origin data >/dev/null; then
+            git fetch --depth=1 origin data
+            git worktree add publish FETCH_HEAD
+            git -C publish switch -c data
+          else
+            git worktree add --detach publish
+            git -C publish switch --orphan data
+          fi
+
+      - name: Match
+        run: python tools/matcher/main.py --out out/matches.json --previous publish/matches.json
+
+      - name: Publish
+        working-directory: publish
+        run: |
+          cp ../out/matches.json matches.json
+          git add matches.json
+          if git diff --cached --quiet; then
+            echo "matches.json unchanged"
+            exit 0
+          fi
+          git -c user.name="GitHub Actions" -c user.email="actions@github.com" \
+            commit -m "matches.json $(date -u +%Y-%m-%d)"
+          git push origin HEAD:data
