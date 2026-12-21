@@ -47,7 +47,7 @@ Server yang memang sudah mati di sisi host (StreamSB, Fembed, short.icu, turbovi
 
 ## NontonDrama
 
-- Beranda: Terbaru, Drama Asia, Serial Barat, Populer, Rating Tertinggi. Pencarian lewat API pencarian situs.
+- Beranda: Terbaru, Drama Asia, Serial Barat, Drama Korea, Drama China, Populer, Rating Tertinggi. Pencarian lewat API pencarian situs.
 - Detail series lengkap dengan season/episode, pemeran, trailer.
 - Server: **P2P** (HLS dari playcdn.de) dan **HYDRAX** (Abyss, sampai 1080p; video Abyss format lama belum didukung).
   **CAST** (Byse) dan halaman **Download** memakai captcha di sisi situs, jadi tidak diambil otomatis.

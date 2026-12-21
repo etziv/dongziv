@@ -91,6 +91,8 @@ class NontonDrama : MainAPI() {
         "latest" to "Terbaru",
         "series/asian" to "Drama Asia",
         "series/west" to "Serial Barat",
+        "country/south-korea" to "Drama Korea",
+        "country/china" to "Drama China",
         "populer" to "Populer",
         "rating" to "Rating Tertinggi",
     )

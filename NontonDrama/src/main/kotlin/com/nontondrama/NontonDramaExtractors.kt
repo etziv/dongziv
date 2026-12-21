@@ -5,6 +5,7 @@ import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONObject
@@ -63,8 +64,12 @@ object NontonDramaExtractors {
         )
         if (json.optString("status") != "success") return
         val file = json.optString("fileUrl").ifBlank { return }
+        // Satu kualitas per episode; nama playlist kadang berupa resolusi (mis. .../2/480.m3u8).
+        val quality = Regex("""/(\d{3,4})\.m3u8""").find(file)?.groupValues?.get(1)?.toIntOrNull()
+            ?.takeIf { it >= 144 } ?: Qualities.Unknown.value
         emit(newExtractorLink(label, label, file, ExtractorLinkType.M3U8) {
             this.referer = "$origin/"
+            this.quality = quality
         })
     }
 }
