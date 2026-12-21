@@ -42,7 +42,7 @@ subprojects {
     }
 
     android {
-        namespace = "com.anichin"
+        namespace = "com.dongziv"
 
         // Kode bersama semua plugin (DomainResolver, LocalProxy); tiap .cs3 berisi salinannya sendiri.
         sourceSets.getByName("main").java.srcDir(rootProject.file("common/src/main/kotlin"))

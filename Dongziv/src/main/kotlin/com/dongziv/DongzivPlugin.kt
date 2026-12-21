@@ -1,11 +1,11 @@
-package com.anichin
+package com.dongziv
 
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 
 @CloudstreamPlugin
-class AnichinPlugin : BasePlugin() {
+class DongzivPlugin : BasePlugin() {
     override fun load() {
-        registerMainAPI(Anichin())
+        registerMainAPI(Dongziv())
     }
 }

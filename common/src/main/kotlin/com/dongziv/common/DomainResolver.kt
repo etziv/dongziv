@@ -18,7 +18,7 @@ import java.net.URI
  * Pencari domain aktif untuk situs yang sering berganti domain (diblokir ISP).
  *
  * Urutan sumber petunjuk saat domain aktif gagal:
- *  1. domains.json di repo dongziv (bisa diubah tanpa update plugin),
+ *  1. domains.json di repo zivstream (bisa diubah tanpa update plugin),
  *  2. halaman pengalih resmi (mis. anichin.care) bila ada,
  *  3. daftar mirror yang dikenal.
  * Semua kandidat dicek paralel; yang dipakai adalah kandidat pertama (menurut urutan di
@@ -38,7 +38,7 @@ class DomainResolver(
     storageKey: String = "DONGZIV_DOMAIN_${site.uppercase()}",
 ) {
     companion object {
-        const val REMOTE_DOMAINS = "https://raw.githubusercontent.com/etziv/dongziv/main/domains.json"
+        const val REMOTE_DOMAINS = "https://raw.githubusercontent.com/etziv/zivstream/main/domains.json"
         private const val TAG = "DomainResolver"
 
         fun origin(url: String): String? = runCatching {

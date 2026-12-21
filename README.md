@@ -1,8 +1,8 @@
-# Dongziv
+# ZivStream
 
 Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream):
 
-- **Anichin**: donghua sub Indo dari Anichin, digabung dengan DonghuaFast dalam satu katalog.
+- **Dongziv**: donghua sub Indo dari beberapa sumber (Anichin + DonghuaFast) dalam satu katalog.
 - **NontonDrama**: drama Asia dan serial barat sub Indo (LK21 / nontondrama).
 
 ## Pasang di CloudStream
@@ -11,13 +11,16 @@ Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream
 2. Masukkan URL berikut:
 
    ```text
-   https://raw.githubusercontent.com/etziv/dongziv/main/repo.json
+   https://raw.githubusercontent.com/etziv/zivstream/main/repo.json
    ```
 
-3. Buka repositori **Dongziv**, lalu instal **Anichin** dan/atau **NontonDrama**.
-4. Di beranda, pilih provider-nya. Kalau tidak muncul, aktifkan filter **Anime** (Anichin) atau **Asian Dramas** (NontonDrama) di pemilih provider.
+3. Buka repositori **ZivStream**, lalu instal **Dongziv** dan/atau **NontonDrama**.
+4. Di beranda, pilih provider-nya. Kalau tidak muncul, aktifkan filter **Anime** (Dongziv) atau **Asian Dramas** (NontonDrama) di pemilih provider.
 
-## Fitur
+## Dongziv
+
+Dulu bernama plugin **Anichin** (sampai v5). Kalau masih terpasang, hapus Anichin lalu instal Dongziv.
+
 
 - Beranda: Episode Terbaru, Ongoing, Populer, Tamat, Movie.
 - Pencarian, detail series, dan daftar episode lengkap. Membuka episode dari beranda cukup satu request.
@@ -57,7 +60,7 @@ Server yang memang sudah mati di sisi host (StreamSB, Fembed, short.icu, turbovi
 
 ```bash
 ./gradlew make                    # hasil: <Plugin>/build/<Plugin>.cs3
-./gradlew Anichin:deployWithAdb   # pasang satu plugin langsung ke perangkat/emulator
+./gradlew Dongziv:deployWithAdb   # pasang satu plugin langsung ke perangkat/emulator
 ```
 
 Butuh JDK 17 atau 21 dan Android SDK (`local.properties` → `sdk.dir=...`).
@@ -65,4 +68,4 @@ GitHub Actions membangun ulang plugin setiap push ke `main` dan menaruh hasilnya
 
 ## Penafian
 
-Ekstensi ini hanya memproses tautan yang tersedia publik di situs Anichin dan tidak menyimpan atau menghosting video apa pun.
+Ekstensi ini hanya memproses tautan yang tersedia publik di situs sumber dan tidak menyimpan atau menghosting video apa pun.

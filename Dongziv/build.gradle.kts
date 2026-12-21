@@ -1,8 +1,8 @@
 // Use an integer for version numbers
-version = 5
+version = 1
 
 cloudstream {
-    description = "Donghua sub Indo dari Anichin + DonghuaFast dalam satu katalog: judul yang sama digabung, server dari kedua situs."
+    description = "Donghua sub Indo dari beberapa sumber (Anichin + DonghuaFast) dalam satu katalog: judul yang sama digabung, server dari semua sumber."
     authors = listOf("etziv")
 
     /**

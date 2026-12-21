@@ -1,5 +1,5 @@
 // Use an integer for version numbers
-version = 3
+version = 1
 
 cloudstream {
     description = "Nonton drama Asia dan serial barat sub Indo dari NontonDrama (LK21)."

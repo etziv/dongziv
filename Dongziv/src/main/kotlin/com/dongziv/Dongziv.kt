@@ -1,4 +1,4 @@
-package com.anichin
+package com.dongziv
 
 import com.dongziv.common.DomainResolver
 import com.dongziv.common.LocalProxy
@@ -42,11 +42,11 @@ import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-class Anichin : MainAPI() {
+class Dongziv : MainAPI() {
     override var mainUrl: String
         get() = domains.current
         set(value) = domains.update(value)
-    override var name = "Anichin"
+    override var name = "Dongziv"
     override var lang = "id"
     override val hasMainPage = true
     override val hasQuickSearch = true
