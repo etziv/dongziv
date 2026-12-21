@@ -23,10 +23,14 @@ object AbyssExtractor {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
-    fun isAbyss(host: String) = host.contains("abyss") || host == "short.icu" || host == "short.ink"
+    /** donghuaplanet.cloud = domain sendiri Abyss milik DonghuaWorld ("Light Server"). */
+    fun isAbyss(host: String) =
+        host.contains("abyss") || host == "short.icu" || host == "short.ink" || host.contains("donghuaplanet")
 
     suspend fun extract(label: String, url: String, referer: String, emit: (ExtractorLink) -> Unit) {
-        val res = app.get(url, referer = referer, headers = mapOf("User-Agent" to UA), timeout = 15L)
+        // Domain sendiri (mis. donghuaplanet.cloud) diblokir sebagian jaringan; slug yang sama ada di abyssplayer.com.
+        val pageUrl = URI(url).let { if (it.host.orEmpty().contains("donghuaplanet")) "https://abyssplayer.com${it.path}" else url }
+        val res = app.get(pageUrl, referer = referer, headers = mapOf("User-Agent" to UA), timeout = 15L)
         val datas = Regex("""datas\s*=\s*"([^"]+)"""").find(res.text)?.groupValues?.get(1) ?: return
         val info = JSONObject(String(b64(datas), Charsets.ISO_8859_1))
         val key = md5Hex("${info.get("user_id")}:${info.get("slug")}:${info.get("md5_id")}").toByteArray()

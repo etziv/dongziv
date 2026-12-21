@@ -2,7 +2,7 @@
 
 Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream):
 
-- **Dongziv**: donghua sub Indo dari beberapa sumber (Anichin + DonghuaFast) dalam satu katalog.
+- **Dongziv**: donghua sub Indo dari Anichin, DonghuaFast dan DonghuaWorld dalam satu katalog.
 - **NontonDrama**: drama Asia dan serial barat sub Indo (LK21 / nontondrama).
 
 ## Pasang di CloudStream
@@ -20,6 +20,13 @@ Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream
 ## Dongziv
 
 Dulu bernama plugin **Anichin** (sampai v5). Kalau masih terpasang, hapus Anichin lalu instal Dongziv.
+
+- Sumber: Anichin, DonghuaFast, DonghuaWorld (urutan prioritas info judul). Judul yang sama di beberapa situs jadi satu
+  entri, termasuk judul yang namanya berbeda (dicocokkan lewat judul Mandarin, nama tokoh di sinopsis, tanggal rilis,
+  episode terakhir; daftar grup `matches.json` di branch `data`, diperbarui manual dengan `tools/matcher`).
+- Episode saling melengkapi: episode yang belum ada di satu situs diambil dari situs lain.
+- Urutan server: OK.ru, lalu Rumble, lalu sisanya menurut resolusi tertinggi dan kestabilan host.
+- Seksi beranda tambahan: "Hanya di DonghuaFast", "DonghuaWorld", "AI Donghua".
 
 
 - Beranda: Episode Terbaru, Ongoing, Populer, Tamat, Movie.

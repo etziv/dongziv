@@ -1,5 +1,5 @@
 // Use an integer for version numbers
-version = 1
+version = 2
 
 cloudstream {
     description = "Donghua sub Indo dari beberapa sumber (Anichin + DonghuaFast) dalam satu katalog: judul yang sama digabung, server dari semua sumber."

@@ -60,6 +60,8 @@ object AnichinExtractors {
             host.endsWith("ok.ru") || host.contains("odnoklassniki") -> okru(label, url, emit)
             host.contains("dailymotion") || host.contains("nunadrama") -> dailymotion(label, url, subs, emit)
             host.contains("rumble.com") -> rumble(label, url, emit)
+            host.startsWith("playi.donghuaworld") || host.startsWith("playing.donghuaworld") ->
+                rumbleRelay(label, url, subs, emit)
             host.contains("d.tube") -> dtube(label, url, emit)
             AbyssExtractor.isAbyss(host) -> AbyssExtractor.extract(label, url, "https://anichin.moe/", emit)
             host.contains("mega.nz") || host.contains("mega.co.nz") -> mega(label, url, emit)
@@ -179,17 +181,19 @@ object AnichinExtractors {
         val flash = options.getJSONObject("flashvars")
         val meta = when (val m = flash.opt("metadata")) { is JSONObject -> m; null -> return; else -> JSONObject(m.toString()) }
         val headers = mapOf("User-Agent" to UA)
-        val hls = meta.optString("hlsManifestUrl")
-        if (hls.isNotBlank()) {
-            link(label, hls, "https://ok.ru/", type = ExtractorLinkType.M3U8, headers = headers, emit = emit)
-            return
-        }
-        val names = mapOf("mobile" to 144, "lowest" to 240, "low" to 360, "sd" to 480, "hd" to 720, "full" to 1080)
-        val videos = meta.optJSONArray("videos") ?: return
+        val names = mapOf("mobile" to 144, "lowest" to 240, "low" to 360, "sd" to 480, "hd" to 720, "full" to 1080,
+            "quad" to 1440, "ultra" to 2160)
+        val videos = meta.optJSONArray("videos") ?: JSONArray()
+        // MP4 per resolusi dulu: langsung kualitas penuh (HLS adaptif mulai dari 256x108 lalu naik pelan).
         for (i in 0 until videos.length()) {
             val v = videos.getJSONObject(i)
-            link(label, v.getString("url"), "https://ok.ru/", names[v.optString("name")] ?: Qualities.Unknown.value,
-                ExtractorLinkType.VIDEO, headers, emit)
+            val quality = names[v.optString("name")] ?: continue
+            if (quality < 360) continue
+            link(label, v.getString("url"), "https://ok.ru/", quality, ExtractorLinkType.VIDEO, headers, emit)
+        }
+        // HLS sebagai cadangan (kualitas Unknown, jadi diurutkan setelah MP4).
+        meta.optString("hlsManifestUrl").takeIf { it.isNotBlank() }?.let {
+            link("$label (auto)", it, "https://ok.ru/", Qualities.Unknown.value, ExtractorLinkType.M3U8, headers, emit)
         }
     }
 
@@ -292,6 +296,44 @@ object AnichinExtractors {
         Regex(""""(\d{3,4})":\{"url":"(https://[^"]+?\.mp4[^"]*)","meta":\{[^}]*"h":(\d+)""").findAll(page)
             .filter { it.groupValues[3].toInt() >= 240 }
             .forEach { link(label, it.groupValues[2], "https://rumble.com/", it.groupValues[1].toInt(), ExtractorLinkType.VIDEO, emit = emit) }
+    }
+
+    /**
+     * Relay Rumble milik DonghuaWorld ("Dark Server"): playi.donghuaworld.com/<rumbleId>.
+     * GET playing.donghuaworld.com/?json=1&id=<id> dengan header Origin wajib; isinya JSON embed Rumble
+     * (`ua` atau `u`: tar = HLS per kualitas, mp4) plus subtitle VTT di `cc`. ok:false = video dihapus.
+     */
+    private suspend fun rumbleRelay(label: String, url: String, subs: Subs, emit: Emit) {
+        val id = url.substringBefore('?').trimEnd('/').substringAfterLast('/').ifBlank { return }
+        val json = JSONObject(
+            app.get(
+                "https://playing.donghuaworld.com/?json=1&id=$id",
+                headers = mapOf("User-Agent" to UA, "Origin" to "https://playi.donghuaworld.com"),
+                timeout = TIMEOUT,
+            ).text
+        )
+        if (!json.optBoolean("ok")) return
+        val data = json.optJSONObject("data") ?: return
+        val media = data.optJSONObject("ua")?.takeIf { it.length() > 0 } ?: data.optJSONObject("u") ?: return
+        fun qualities(kind: String) = media.optJSONObject(kind)?.let { obj ->
+            obj.keys().asSequence().mapNotNull { q ->
+                val u = obj.optJSONObject(q)?.optString("url").orEmpty()
+                q.toIntOrNull()?.takeIf { it >= 240 && u.startsWith("http") }?.let { it to u }
+            }.sortedByDescending { it.first }.toList()
+        }.orEmpty()
+        val tar = qualities("tar")
+        if (tar.isNotEmpty()) {
+            tar.forEach { (q, u) -> link(label, u, null, q, ExtractorLinkType.M3U8, emit = emit) }
+        } else {
+            qualities("mp4").forEach { (q, u) -> link(label, u, null, q, ExtractorLinkType.VIDEO, emit = emit) }
+        }
+        data.optJSONObject("cc")?.let { cc ->
+            cc.keys().forEach { lang ->
+                val track = cc.optJSONObject(lang) ?: return@forEach
+                val path = track.optString("path").replace("1a-1791.com", "hugh.cdn.rumble.cloud")
+                if (path.startsWith("http")) subs(newSubtitleFile(track.optString("language", lang), path))
+            }
+        }
     }
 
     // ---------------------------------------------------------------- D-Tube

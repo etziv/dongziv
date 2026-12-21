@@ -6,6 +6,7 @@ import com.dongziv.common.TitleMatcher
 
 import android.util.Log
 import com.lagradost.cloudstream3.DubStatus
+import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
@@ -67,6 +68,8 @@ class Dongziv : MainAPI() {
         private fun isAnichinPage(doc: Document) = doc.selectFirst("div.listupd, div.soralist") != null
 
         private const val DONGHUAFAST_SECTION = "donghuafast"
+        private const val DONGHUAWORLD_SECTION = "donghuaworld"
+        private const val AI_DONGHUA_SECTION = "donghuaworld-ai"
         private const val INDEX_TTL_MS = 60 * 60 * 1000L
 
         /** Daftar semua judul Anichin (list-mode), dipakai untuk mencocokkan judul DonghuaFast. */
@@ -98,6 +101,8 @@ class Dongziv : MainAPI() {
         "anime/?status=completed&order=update" to "Tamat",
         "anime/?type=movie&order=update" to "Movie",
         DONGHUAFAST_SECTION to "Hanya di DonghuaFast",
+        DONGHUAWORLD_SECTION to "DonghuaWorld",
+        AI_DONGHUA_SECTION to "AI Donghua",
     )
 
     /** Gambar Anichin dilindungi hotlink: wajib User-Agent browser + Referer. */
@@ -197,16 +202,37 @@ class Dongziv : MainAPI() {
             addSub(latestEpisode)
         }
 
-    /** Judul DonghuaFast yang tidak punya padanan di Anichin. */
+    /** Judul DonghuaFast yang tidak punya padanan di Anichin (grup harian, lalu pencocokan judul). */
     private suspend fun donghuaFastOnly(): List<DonghuaFast.Title> {
+        val matches = Matches.index()
         val index = anichinIndex()
-        return DonghuaFast.catalog().filter { df -> TitleMatcher.best(df.title, index) { it.first } == null }
+        return DonghuaFast.catalog().filter { df ->
+            val group = matches.donghuafast(df.id)
+            if (group != null) group.anichin == null else TitleMatcher.best(df.title, index) { it.first } == null
+        }
+    }
+
+    private fun DonghuaWorld.Card.toSearchResult(): SearchResponse =
+        newAnimeSearchResponse(title, DonghuaWorld.urlOf(path), typeOf(type)) { posterUrl = poster }
+
+    /** Judul DonghuaWorld yang tampil sendiri: tidak tergabung, atau penomoran episodenya berbeda. */
+    private fun DonghuaWorld.Card.isOwnEntry(matches: Matches.Index): Boolean {
+        val group = matches.donghuaworld(path) ?: return true
+        return (group.anichin == null && group.donghuafast == null) || !group.dwSameNumbering
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         if (request.data == DONGHUAFAST_SECTION) {
             val items = if (page <= 1) donghuaFastOnly().map { it.toSearchResult() } else emptyList()
             return newHomePageResponse(request.name, items, hasNext = false)
+        }
+        if (request.data == DONGHUAWORLD_SECTION || request.data == AI_DONGHUA_SECTION) {
+            // AI Donghua punya seksi dan paginasi sendiri (filter situs type=ai donghua).
+            val ai = request.data == AI_DONGHUA_SECTION
+            val matches = Matches.index()
+            val cards = DonghuaWorld.listing(page, if (ai) "ai donghua" else null)
+            val items = cards.filter { it.isAi == ai && it.isOwnEntry(matches) }.map { it.toSearchResult() }
+            return newHomePageResponse(request.name, items, hasNext = cards.isNotEmpty())
         }
         val url = if (request.data.isEmpty()) {
             if (page <= 1) "$mainUrl/" else "$mainUrl/page/$page/"
@@ -225,23 +251,60 @@ class Dongziv : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> = coroutineScope {
+        val matchesDeferred = async { Matches.index() }
         val dfDeferred = async { runCatching { DonghuaFast.catalog() }.getOrDefault(emptyList()) }
+        val dwDeferred = async { runCatching { DonghuaWorld.search(query) }.getOrDefault(emptyList()) }
         val anichin = runCatching {
             fetch("$mainUrl/?s=${java.net.URLEncoder.encode(query, "UTF-8")}")
                 .select("div.listupd article.bs").mapNotNull { it.toSearchResult() }
         }.getOrDefault(emptyList())
+        val matches = matchesDeferred.await()
         val words = query.lowercase().split(Regex("""\s+""")).filter { it.isNotBlank() }
-        // Judul yang sudah ada di hasil Anichin tidak ditampilkan dua kali.
-        val extra = dfDeferred.await()
+        // Urutan sumber: Anichin, DonghuaFast, DonghuaWorld; judul yang sudah tampil tidak diulang.
+        val donghuaFast = dfDeferred.await()
             .filter { df -> words.all { df.title.lowercase().contains(it) } }
-            .filter { df -> TitleMatcher.best(df.title, anichin) { it.name } == null }
+            .filter { df ->
+                val group = matches.donghuafast(df.id)
+                if (group != null) group.anichin == null else TitleMatcher.best(df.title, anichin) { it.name } == null
+            }
             .map { it.toSearchResult() }
-        anichin + extra
+        val shown = anichin + donghuaFast
+        val donghuaWorld = dwDeferred.await()
+            .filter { it.isOwnEntry(matches) }
+            .filter { matches.donghuaworld(it.path) != null || TitleMatcher.best(it.title, shown) { s -> s.name } == null }
+            .map { it.toSearchResult() }
+        shown + donghuaWorld
     }
 
     override suspend fun quickSearch(query: String): List<SearchResponse> = search(query)
 
     // ----------------------------------------------------------------- load
+
+    override suspend fun load(url: String): LoadResponse {
+        val matches = Matches.index()
+        if (DonghuaWorld.isDonghuaWorld(url)) {
+            val path = DonghuaWorld.pathOf(url)
+            val group = matches.donghuaworld(path)?.takeIf { it.dwSameNumbering }
+            return when {
+                group?.anichin != null -> loadAnichin(mainUrl + group.anichin, group)
+                group?.donghuafast != null -> loadDonghuaFastEntry(group.donghuafast, group)
+                else -> loadDonghuaWorldOnly(path)
+            }
+        }
+        if (DonghuaFast.isDonghuaFast(url)) {
+            val id = DonghuaFast.idOf(url) ?: throw ErrorLoadingException("URL DonghuaFast tidak valid")
+            val group = matches.donghuafast(id)
+            if (group?.anichin != null) return loadAnichin(mainUrl + group.anichin, group)
+            if (group == null) {
+                // Tanpa grup harian: cocokkan judul di perangkat.
+                val df = DonghuaFast.anime(id) ?: throw ErrorLoadingException("DonghuaFast tidak dapat diakses")
+                val match = runCatching { TitleMatcher.best(df.info.title, anichinIndex()) { it.first } }.getOrNull()
+                if (match != null) return loadAnichin(match.second, Matches.Group(null, id, null, false))
+            }
+            return loadDonghuaFastEntry(id, group)
+        }
+        return loadAnichin(url, null)
+    }
 
     private val dateFormat = SimpleDateFormat("MMMM d, yyyy", Locale.ENGLISH)
 
@@ -259,51 +322,98 @@ class Dongziv : MainAPI() {
         ?.trim(' ', '-', ':', '|')
         ?.ifBlank { null }
 
-    override suspend fun load(url: String): LoadResponse {
-        if (DonghuaFast.isDonghuaFast(url)) {
-            val id = DonghuaFast.idOf(url) ?: throw ErrorLoadingException("URL DonghuaFast tidak valid")
-            val df = DonghuaFast.anime(id) ?: throw ErrorLoadingException("DonghuaFast tidak dapat diakses")
-            // Judul yang juga ada di Anichin dibuka sebagai satu entri gabungan.
-            val match = runCatching { TitleMatcher.best(df.info.title, anichinIndex()) { it.first } }.getOrNull()
-            return if (match != null) loadAnichin(match.second, df) else loadDonghuaFastOnly(df)
+    // -------------------------------------------------- merging sources
+
+    /**
+     * Episode data: a plain Anichin URL, or JSON with one key per source:
+     * "a" = Anichin episode URL, "d" = "animeId/episodeId" (DonghuaFast), "w" = DonghuaWorld episode path.
+     */
+    private fun dataOf(episode: Episode): JSONObject =
+        if (episode.data.startsWith("{")) JSONObject(episode.data) else JSONObject().put("a", episode.data)
+
+    /** Adds [extra] (number to reference) under [key]; a number not yet listed becomes a new episode. */
+    private fun attach(episodes: List<Episode>, extra: List<Pair<Int, String>>, key: String, poster: String?): List<Episode> {
+        if (extra.isEmpty()) return episodes
+        val byNumber = episodes.filter { it.episode != null }.associateBy { it.episode }
+        val added = extra.distinctBy { it.first }.mapNotNull { (number, ref) ->
+            val existing = byNumber[number]
+            if (existing != null) {
+                existing.data = dataOf(existing).put(key, ref).toString()
+                null
+            } else {
+                newEpisode(JSONObject().put(key, ref).toString(), initializer = {
+                    episode = number
+                    name = "Episode $number"
+                    posterUrl = poster
+                })
+            }
         }
-        return loadAnichin(url, null)
+        return (episodes + added).sortedBy { it.episode ?: Int.MIN_VALUE }
     }
 
-    private fun dfData(df: DonghuaFast.Anime, ep: DonghuaFast.Episode) = "${df.info.id}/${ep.id}"
+    private fun DonghuaFast.Anime.refs() =
+        episodes.mapNotNull { ep -> ep.number?.let { it to "${info.id}/${ep.id}" } }
 
-    /** Data episode: URL Anichin biasa, atau JSON {"a": urlAnichin, "d": "animeId/episodeId"} bila ada DonghuaFast. */
-    private fun episodeData(anichinUrl: String?, dfRef: String?): String =
-        if (dfRef == null) anichinUrl.orEmpty()
-        else JSONObject().apply { anichinUrl?.let { put("a", it) }; put("d", dfRef) }.toString()
+    private fun DonghuaWorld.Series.refs() = episodes.mapNotNull { ep -> ep.number?.let { it to ep.path } }
 
-    private suspend fun loadDonghuaFastOnly(df: DonghuaFast.Anime): LoadResponse {
+    private suspend fun donghuaWorldFor(group: Matches.Group?): DonghuaWorld.Series? =
+        group?.donghuaworld?.takeIf { group.dwSameNumbering }?.let { path ->
+            withTimeoutOrNull(8_000L) { runCatching { DonghuaWorld.series(path) }.getOrNull() }
+        }
+
+    private fun statusOf(text: String?) = when {
+        text == null -> null
+        text.contains("ongoing", true) -> ShowStatus.Ongoing
+        else -> ShowStatus.Completed
+    }
+
+    private suspend fun loadDonghuaFastEntry(id: String, group: Matches.Group?): LoadResponse = coroutineScope {
+        val dwDeferred = async { donghuaWorldFor(group) }
+        val df = DonghuaFast.anime(id) ?: throw ErrorLoadingException("DonghuaFast tidak dapat diakses")
         val info = df.info
-        val episodes = df.episodes.filter { it.number != null }.distinctBy { it.number }.sortedBy { it.number }.map { ep ->
-            newEpisode(episodeData(null, dfData(df, ep)), initializer = {
+        val base = df.episodes.filter { it.number != null }.distinctBy { it.number }.sortedBy { it.number }.map { ep ->
+            newEpisode(JSONObject().put("d", "${info.id}/${ep.id}").toString(), initializer = {
                 episode = ep.number
                 name = "Episode ${ep.number}"
             })
         }
-        return newAnimeLoadResponse(info.title, info.url, dfType(info.type)) {
+        val dw = dwDeferred.await()
+        val episodes = attach(base, dw?.refs().orEmpty(), "w", null)
+        newAnimeLoadResponse(info.title, info.url, dfType(info.type)) {
             posterUrl = info.poster
             posterHeaders = DonghuaFast.imageHeaders
-            plot = info.synopsis
-            showStatus = when {
-                info.status?.contains("ongoing", true) == true -> ShowStatus.Ongoing
-                info.status != null -> ShowStatus.Completed
-                else -> null
-            }
+            plot = info.synopsis ?: dw?.synopsis
+            tags = dw?.tags
+            showStatus = statusOf(info.status)
             score = info.rating?.let { Score.from(it, 10) }
             addEpisodes(DubStatus.Subbed, episodes)
         }
     }
 
-    private suspend fun loadAnichin(url: String, knownDf: DonghuaFast.Anime?): LoadResponse = coroutineScope {
-        // Katalog DonghuaFast diambil paralel dengan halaman Anichin.
-        val catalogDeferred = async {
-            if (knownDf != null) emptyList() else runCatching { DonghuaFast.catalog() }.getOrDefault(emptyList())
+    private suspend fun loadDonghuaWorldOnly(path: String): LoadResponse {
+        val dw = DonghuaWorld.series(path) ?: throw ErrorLoadingException("DonghuaWorld tidak dapat diakses")
+        val episodes = dw.episodes.map { ep ->
+            newEpisode(JSONObject().put("w", ep.path).toString(), initializer = {
+                episode = ep.number
+                name = ep.number?.let { "Episode $it" } ?: ep.label
+            })
         }
+        return newAnimeLoadResponse(dw.title, DonghuaWorld.urlOf(dw.path), typeOf(dw.type)) {
+            posterUrl = dw.poster
+            plot = dw.synopsis
+            tags = dw.tags
+            year = dw.year
+            showStatus = statusOf(dw.status)
+            addEpisodes(DubStatus.Subbed, episodes)
+        }
+    }
+
+    private suspend fun loadAnichin(url: String, preset: Matches.Group?): LoadResponse = coroutineScope {
+        // Katalog DonghuaFast hanya perlu untuk pencocokan di perangkat (tanpa grup harian).
+        val catalogDeferred = async {
+            if (preset != null) emptyList() else runCatching { DonghuaFast.catalog() }.getOrDefault(emptyList())
+        }
+        val matches = Matches.index()
         val doc = fetch(url)
         // Halaman series punya .bigcontent + .eplister; halaman episode punya .single-info
         // dan daftar episode lengkap juga, jadi cukup satu request untuk keduanya.
@@ -319,6 +429,7 @@ class Dongziv : MainAPI() {
             doc.selectFirst("div.headlist div.det h2 a, div.nvs.nvsc a, div.ts-breadcrumb span:nth-child(2) a")
                 ?.attr("href")?.let { fixUrl(it) } ?: rebase(url)
         }
+        val group = preset ?: matches.anichin(java.net.URI(seriesUrl).path)
 
         val spe = info.select("div.spe span").associate { span ->
             span.selectFirst("b")?.text()?.trim()?.trimEnd(':')?.lowercase().orEmpty() to
@@ -358,27 +469,13 @@ class Dongziv : MainAPI() {
             })
         }.reversed()
 
-        // Gabungkan episode DonghuaFast (penomoran episode kedua situs sama).
-        val df = knownDf ?: TitleMatcher.best(title, catalogDeferred.await()) { it.title }?.let { match ->
-            withTimeoutOrNull(8_000L) { runCatching { DonghuaFast.anime(match.id) }.getOrNull() }
-        }
-        val merged = if (df == null) episodes else {
-            val byNumber = episodes.filter { it.episode != null }.associateBy { it.episode }
-            val extra = df.episodes.filter { it.number != null }.distinctBy { it.number }.mapNotNull { ep ->
-                val existing = byNumber[ep.number]
-                if (existing != null) {
-                    existing.data = episodeData(existing.data, dfData(df, ep))
-                    null
-                } else {
-                    newEpisode(episodeData(null, dfData(df, ep)), initializer = {
-                        episode = ep.number
-                        name = "Episode ${ep.number}"
-                        posterUrl = seriesPoster?.let { LocalProxy.imageUrl(it) }
-                    })
-                }
-            }
-            (episodes + extra).sortedBy { it.episode ?: Int.MIN_VALUE }
-        }
+        // Sumber lain (penomoran episode sama), diambil paralel: DonghuaFast lalu DonghuaWorld.
+        val dfId = group?.donghuafast
+            ?: if (group == null) TitleMatcher.best(title, catalogDeferred.await()) { it.title }?.id else null
+        val dfDeferred = async { dfId?.let { withTimeoutOrNull(8_000L) { runCatching { DonghuaFast.anime(it) }.getOrNull() } } }
+        val dwDeferred = async { donghuaWorldFor(group) }
+        val poster = seriesPoster?.let { LocalProxy.imageUrl(it) }
+        val merged = attach(attach(episodes, dfDeferred.await()?.refs().orEmpty(), "d", poster), dwDeferred.await()?.refs().orEmpty(), "w", poster)
 
         newAnimeLoadResponse(title, seriesUrl, type) {
             posterUrl = seriesPoster
@@ -418,28 +515,64 @@ class Dongziv : MainAPI() {
         return Regex("""https?://[^\s"'<>]+""").find(decoded)?.value
     }
 
+    /**
+     * Server order (boss 2026-12-21): OK.ru, then Rumble, then the rest by resolution, regardless of the site;
+     * equal resolution goes to the more stable host. CloudStream sorts by quality and keeps the arrival order on ties,
+     * and starts playback only after every server finished, so links are buffered and emitted in this order.
+     */
+    private fun serverRank(link: ExtractorLink): Int {
+        val host = runCatching { java.net.URI(link.url).host.orEmpty() }.getOrDefault("")
+        return when {
+            host.contains("okcdn") || host.contains("vkuser") || host.endsWith("ok.ru") -> 0
+            host.contains("rumble") -> 1
+            else -> 2
+        }
+    }
+
+    private fun stability(link: ExtractorLink): Int {
+        val host = runCatching { java.net.URI(link.url).host.orEmpty() }.getOrDefault("")
+        return when {
+            host.contains("dailymotion") || host.contains("dmcdn") -> 0
+            host == "127.0.0.1" -> 1 // Abyss / Mega lewat proxy lokal
+            host.contains("drive.usercontent.google") || host.contains("kinescope") -> 2
+            else -> 3
+        }
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        val collected = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
+        collectLinks(data, subtitleCallback) { collected.add(it) }
+        synchronized(collected) { collected.toList() }
+            .sortedWith(compareBy<ExtractorLink>({ serverRank(it) }, { -it.quality }, { stability(it) }))
+            .forEach(callback)
+        return collected.isNotEmpty()
+    }
+
+    private suspend fun collectLinks(
+        data: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
         if (!data.startsWith("{")) return anichinLinks(data, subtitleCallback, callback)
-        // Episode gabungan: server Anichin dan DonghuaFast diambil paralel.
+        // Episode gabungan: server semua sumber diambil paralel.
         val json = JSONObject(data)
         var found = false
         val emit: (ExtractorLink) -> Unit = { found = true; callback(it) }
-        listOf(json.optString("a"), json.optString("d")).amap<String, Unit> { part ->
-            if (part.isBlank()) return@amap
-            if (part.startsWith("http")) {
-                runCatching { anichinLinks(part, subtitleCallback, emit) }
-            } else {
-                withTimeoutOrNull(SERVER_TIMEOUT_MS) {
-                    runCatching { DonghuaFast.loadLinks(part, subtitleCallback, emit) }
-                        .onFailure { Log.w(name, "DonghuaFast $part gagal: $it") }
-                }
+        listOf("a", "d", "w").map { it to json.optString(it) }.filter { it.second.isNotBlank() }
+            .amap<Pair<String, String>, Unit> { (key, ref) ->
+                runCatching {
+                    when (key) {
+                        "a" -> anichinLinks(ref, subtitleCallback, emit)
+                        "d" -> withTimeoutOrNull(SERVER_TIMEOUT_MS) { DonghuaFast.loadLinks(ref, subtitleCallback, emit) }
+                        else -> DonghuaWorld.loadLinks(ref, subtitleCallback, emit)
+                    }
+                }.onFailure { Log.w(name, "Sumber $key ($ref) gagal: $it") }
             }
-        }
         return found
     }
 
