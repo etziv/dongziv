@@ -1,6 +1,9 @@
 # Dongziv
 
-Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream) khusus **Anichin** (donghua sub Indo).
+Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream):
+
+- **Anichin**: donghua sub Indo.
+- **NontonDrama**: drama Asia dan serial barat sub Indo (LK21 / nontondrama).
 
 ## Pasang di CloudStream
 
@@ -11,8 +14,8 @@ Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream
    https://raw.githubusercontent.com/etziv/dongziv/main/repo.json
    ```
 
-3. Buka repositori **Dongziv**, lalu instal **Anichin**.
-4. Di beranda, pilih provider **Anichin**. Kalau Anichin tidak muncul, aktifkan filter **Anime** di pemilih provider.
+3. Buka repositori **Dongziv**, lalu instal **Anichin** dan/atau **NontonDrama**.
+4. Di beranda, pilih provider-nya. Kalau tidak muncul, aktifkan filter **Anime** (Anichin) atau **Asian Dramas** (NontonDrama) di pemilih provider.
 
 ## Fitur
 
@@ -41,11 +44,19 @@ Edit [`domains.json`](domains.json) di branch `main`, misalnya `{ "anichin": "ht
 
 Server yang memang sudah mati di sisi host (StreamSB, Fembed, short.icu, turbovidhls, uploads.mobi) tidak akan menghasilkan link.
 
+## NontonDrama
+
+- Beranda: Terbaru, Drama Asia, Serial Barat, Populer, Rating Tertinggi. Pencarian lewat API pencarian situs.
+- Detail series lengkap dengan season/episode, pemeran, trailer.
+- Server: **P2P** (HLS dari playcdn.de) dan **HYDRAX** (Abyss, sampai 1080p; video Abyss format lama belum didukung).
+  **CAST** (Byse) dan halaman **Download** memakai captcha di sisi situs, jadi tidak diambil otomatis.
+- Domain otomatis: `domains.json`, halaman pengalih resmi LK21 (`/nontondrama`, berisi daftar domain), `dramamu.lk21.de`, dan mirror `tvN.nontondrama.vip` / `tvN.layanfilem.my`.
+
 ## Build lokal
 
 ```bash
-./gradlew Anichin:make            # hasil: Anichin/build/Anichin.cs3
-./gradlew Anichin:deployWithAdb   # pasang langsung ke perangkat/emulator
+./gradlew make                    # hasil: <Plugin>/build/<Plugin>.cs3
+./gradlew Anichin:deployWithAdb   # pasang satu plugin langsung ke perangkat/emulator
 ```
 
 Butuh JDK 17 atau 21 dan Android SDK (`local.properties` → `sdk.dir=...`).

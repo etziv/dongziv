@@ -33,6 +33,8 @@ class DomainResolver(
     private val isSitePage: (Document) -> Boolean,
     /** Link di halaman pengalih/hub yang cocok pola ini ikut dijadikan kandidat (mis. Regex("nontondrama")). */
     private val hintPattern: Regex? = null,
+    /** Parser khusus situs untuk halaman pengalih (mis. daftar domain di dalam JavaScript). */
+    private val hintParser: ((String) -> List<String>)? = null,
     storageKey: String = "DONGZIV_DOMAIN_${site.uppercase()}",
 ) {
     companion object {
@@ -128,7 +130,7 @@ class DomainResolver(
             Regex("""http-equiv=["']refresh["'][^>]*url=(https?://[^"'>\s]+)""", RegexOption.IGNORE_CASE)
                 .find(html)?.groupValues?.get(1),
             Jsoup.parse(html).selectFirst("link[rel=canonical]")?.attr("href")?.takeIf { it.startsWith("http") },
-        ) + patternLinks
+        ) + patternLinks + (hintParser?.let { parse -> runCatching { parse(html) }.getOrNull() }.orEmpty())
     }.getOrDefault(emptyList())
 
     /** Kembalikan origin akhir (setelah redirect) bila halamannya halaman situs ini. */

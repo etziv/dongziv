@@ -1,5 +1,6 @@
 package com.anichin
 
+import com.dongziv.common.AbyssExtractor
 import com.dongziv.common.DomainResolver
 import com.dongziv.common.LocalProxy
 
@@ -60,7 +61,7 @@ object AnichinExtractors {
             host.contains("dailymotion") || host.contains("nunadrama") -> dailymotion(label, url, subs, emit)
             host.contains("rumble.com") -> rumble(label, url, emit)
             host.contains("d.tube") -> dtube(label, url, emit)
-            host.contains("abyss") || host == "short.icu" || host == "short.ink" -> abyss(label, url, emit)
+            AbyssExtractor.isAbyss(host) -> AbyssExtractor.extract(label, url, "https://anichin.moe/", emit)
             host.contains("mega.nz") || host.contains("mega.co.nz") -> mega(label, url, emit)
             host.contains("pixeldrain") -> pixeldrain(label, url, emit)
             host.contains("odysee.com") -> odysee(label, url, emit)
@@ -417,43 +418,6 @@ object AnichinExtractors {
         )
         val target = json.optString("url").ifBlank { return }
         generic(label, target, "https://$host/", subs, emit)
-    }
-
-    // ---------------------------------------------------------------- Abyss
-
-    /**
-     * Abyss/AbyssPlayer: data video di halaman embed dienkripsi AES-CTR dengan kunci
-     * md5("user_id:slug:md5_id"). File MP4 di CDN-nya juga terenkripsi pada 64 KB pertama
-     * (kunci md5(nama file)), jadi diputar lewat proxy lokal yang mendekripsi on-the-fly.
-     */
-    private suspend fun abyss(label: String, url: String, emit: Emit) {
-        val res = app.get(url, referer = "https://anichin.moe/", headers = mapOf("User-Agent" to UA), timeout = TIMEOUT)
-        val datas = Regex("""datas\s*=\s*"([^"]+)"""").find(res.text)?.groupValues?.get(1) ?: return
-        val info = JSONObject(String(b64(datas), Charsets.ISO_8859_1))
-        val key = md5Hex("${info.get("user_id")}:${info.get("slug")}:${info.get("md5_id")}").toByteArray()
-        val media = JSONObject(
-            String(aesCtr(key, key.copyOf(16), info.getString("media").toByteArray(Charsets.ISO_8859_1)), Charsets.UTF_8)
-        )
-        val sources = media.optJSONObject("mp4")?.optJSONArray("sources") ?: return
-        val playerOrigin = origin(res.url) + "/"
-        for (i in 0 until sources.length()) {
-            val s = sources.getJSONObject(i)
-            if (!s.optBoolean("status", true)) continue
-            val path = s.optString("path").ifBlank { continue }
-            val fileUrl = s.optString("url").trimEnd('/') + "/" + path
-            val fileKey = md5Hex(path.substringAfterLast('/')).toByteArray()
-            val local = LocalProxy.register(
-                LocalProxy.Source(
-                    url = fileUrl,
-                    size = s.optLong("size", -1L),
-                    key = fileKey,
-                    iv = fileKey.copyOf(16),
-                    encryptedLength = 65_536L,
-                    headers = mapOf("User-Agent" to UA, "Referer" to playerOrigin, "Origin" to playerOrigin.trimEnd('/')),
-                )
-            )
-            link(label, local, null, getQualityFromName(s.optString("label")), ExtractorLinkType.VIDEO, emit = emit)
-        }
     }
 
     // ----------------------------------------------------------------- Mega

@@ -55,16 +55,34 @@ class NontonDrama : MainAPI() {
         /** Semua halaman NontonDrama: <body data-web_type="series">; situs LK21 film tidak. */
         private fun isNontonDramaPage(doc: Document) = doc.selectFirst("body[data-web_type=series]") != null
 
+        /**
+         * Halaman pengalih resmi LK21 (/nontondrama) memuat daftar domain di JavaScript:
+         *   const domains = ['dramamu.lk21.de']; ... domains.push('tv' + i + '.layanfilem.my') ...
+         *   const fallbackDomain = 'vip.lk21online.de';
+         */
+        private fun parseLk21Redirect(html: String): List<String> {
+            val list = Regex("""const\s+domains\s*=\s*\[([^\]]*)]""").find(html)?.groupValues?.get(1)
+                ?.let { Regex("""['"]([^'"]+)['"]""").findAll(it).map { m -> m.groupValues[1] }.toList() }.orEmpty()
+            val start = Regex("""tvStart\s*=\s*(\d+)""").find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            val end = Regex("""tvMax\s*=\s*(\d+)""").find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val pattern = Regex("""['"]tv['"]\s*\+\s*i\s*\+\s*['"]([^'"]+)['"]""").find(html)?.groupValues?.get(1)
+            val numbered = if (pattern != null && end >= start) (start..end).map { "tv$it$pattern" } else emptyList()
+            return (list + numbered).map { "https://$it" }
+        }
+
         private val domains by lazy {
             DomainResolver(
                 site = "nontondrama",
                 default = DEFAULT_DOMAIN,
-                // d21.team -> lk21official -> nontondrama (hub resmi LK21).
-                landingPages = listOf("https://d21.team/"),
-                // Domain berganti dengan menaikkan nomor subdomain tvN.
-                mirrors = listOf("https://tv.nontondrama.vip") + (1..12).map { "https://tv$it.nontondrama.vip" },
+                // www.lk21.de/nontondrama -> halaman pengalih LK21 berisi daftar domain resmi.
+                landingPages = listOf("https://www.lk21.de/nontondrama", "https://d21.team/"),
+                // dramamu.lk21.de selalu redirect ke domain aktif; sisanya mirror yang dikenal.
+                mirrors = listOf("https://dramamu.lk21.de", "https://tv2.layanfilem.my") +
+                    (1..5).map { "https://tv$it.layanfilem.my" } +
+                    (1..12).map { "https://tv$it.nontondrama.vip" },
                 isSitePage = ::isNontonDramaPage,
-                hintPattern = Regex("nontondrama"),
+                hintPattern = Regex("nontondrama|layanfilem"),
+                hintParser = ::parseLk21Redirect,
             )
         }
     }
