@@ -2,7 +2,7 @@
 
 Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream):
 
-- **Anichin**: donghua sub Indo.
+- **Anichin**: donghua sub Indo dari Anichin, digabung dengan DonghuaFast dalam satu katalog.
 - **NontonDrama**: drama Asia dan serial barat sub Indo (LK21 / nontondrama).
 
 ## Pasang di CloudStream
@@ -22,6 +22,7 @@ Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream
 - Beranda: Episode Terbaru, Ongoing, Populer, Tamat, Movie.
 - Pencarian, detail series, dan daftar episode lengkap. Membuka episode dari beranda cukup satu request.
 - Semua server di dropdown episode diekstrak **paralel**. Server lambat/mati dihentikan setelah 10 detik sehingga tidak menahan server lain.
+- **Gabungan Anichin + DonghuaFast**: judul yang ada di kedua situs tampil sebagai satu entri; episode digabung berdasarkan nomor (penomoran kedua situs sama) dan server dari kedua situs muncul bersama (server DonghuaFast diberi awalan "DonghuaFast ·"). Judul yang hanya ada di DonghuaFast tampil di seksi beranda "Hanya di DonghuaFast" dan di pencarian.
 - Daftar episode dengan thumbnail per episode (lewat proxy lokal karena gambar Anichin wajib Referer).
 - Domain otomatis: kalau domain aktif tidak bisa diakses, plugin mencari domain baru dari `domains.json` di repo ini, halaman pengalih `anichin.care`, lalu daftar mirror. Domain yang ditemukan disimpan.
 

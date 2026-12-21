@@ -222,14 +222,17 @@ object AnichinExtractors {
     // --------------------------------------------------------------- Rumble
 
     /**
-     * DNS-over-HTTPS lewat API JSON (Cloudflare, lalu Google). Dipakai sendiri, bukan DoH
-     * bawaan CloudStream, karena DoH bawaan connect ke IP bootstrap (1.1.1.1) yang di
-     * beberapa jaringan diblokir.
+     * DNS-over-HTTPS lewat API JSON (Cloudflare, lalu Google), dengan timeout pendek per
+     * endpoint supaya resolusi yang gagal tidak menahan daftar server terlalu lama.
      */
     private object JsonDoh : Dns {
+        // Lewat IP langsung: DNS operator (mis. Telkomsel) membelokkan nama cloudflare-dns.com /
+        // dns.google ke server blokir. Sertifikat kedua layanan mencakup alamat IP ini.
         private val endpoints = listOf(
+            "https://1.1.1.1/dns-query?type=A&name=",
+            "https://8.8.8.8/resolve?type=A&name=",
+            "https://1.0.0.1/dns-query?type=A&name=",
             "https://cloudflare-dns.com/dns-query?type=A&name=",
-            "https://dns.google/resolve?type=A&name=",
         )
         private val cache = ConcurrentHashMap<String, List<InetAddress>>()
         private val client by lazy { app.baseClient.newBuilder().callTimeout(4, TimeUnit.SECONDS).build() }
