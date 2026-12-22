@@ -11,5 +11,12 @@ python -m unittest test_rules          # precision must stay 1.0 on the ground t
 python main.py --out out/matches.json --previous <current matches.json>
 ```
 
+`--cache .cache/raw` keeps every fetched page (gitignored) so a second run reads them instead of the sites;
+`--save-records <dir>` also writes the crawled records (with each site's metadata block and episode air dates).
+Requests are spaced at least 1 s apart per host.
+
+`labels.tsv` holds hand-checked pairs of differently titled DonghuaFast / DonghuaWorld and Anichin entries
+(SAME, DIFF, UNSURE with the evidence); `test_rules.Labels` keeps every DIFF pair apart and the found SAME pairs grouped.
+
 Then commit only `matches.json` to branch `data` (the plugin reads
 `https://raw.githubusercontent.com/etziv/zivstream-ext/data/matches.json`, cached 6 h on the phone).

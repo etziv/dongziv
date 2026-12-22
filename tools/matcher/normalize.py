@@ -93,6 +93,25 @@ def year_of(s: str | None) -> int | None:
     return int(m.group(0)) if m else None
 
 
+ISO_DAY = re.compile(r'(\d{4})-(\d{2})-(\d{2})')
+
+
+def iso_day(s: str | None) -> str | None:
+    m = ISO_DAY.fullmatch(s or '')
+    if not m:
+        return None
+    try:
+        return datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+    except ValueError:
+        return None
+
+
+def days_apart(a: str | None, b: str | None) -> int | None:
+    if not a or not b:
+        return None
+    return abs(datetime.date.fromisoformat(a).toordinal() - datetime.date.fromisoformat(b).toordinal())
+
+
 def release_date(s: str | None) -> str | None:
     s = (s or '').strip()
     for f in ('%b %d, %Y', '%B %d, %Y'):
@@ -120,6 +139,21 @@ def episode_number(label: str | None) -> int | None:
     if not m:
         return None
     return int(m.group(2) or m.group(1))
+
+
+STRAY_FACTOR = 3
+STRAY_MARGIN = 20
+
+
+def latest_episode(nums: list[int]) -> int | None:
+    present = set(nums)
+    if not present:
+        return None
+    backed = [n for n in present if any(n - d in present for d in (1, 2, 3))]
+    latest = max(present)
+    if backed and latest > STRAY_FACTOR * max(backed) + STRAY_MARGIN:
+        return max(backed)
+    return latest
 
 
 def overall_episode_number(label: str | None) -> int | None:
@@ -215,7 +249,8 @@ def toks(t: str | None) -> list[str]:
     t = re.sub(r'(\d)[.,](\d{3})\b', r'\1\2', t)
     t = re.sub(r'\b(?:one )?hundred thousand\b', '100000', t)
     t = re.sub(r'\bten thousand\b', '10000', t)
-    t = re.sub(r'\bseason\s*\d+(\s*(-|and|&)\s*\d+)?|\bs\d{1,2}\b|\b\d+(st|nd|rd|th) season\b|\bmusim \w+', '', t)
+    t = re.sub(r'\bseason\s*\d+(\s*(-|and|&)\s*\d+)?|\bs\d{1,2}\b|\b\d+(st|nd|rd|th) season\b|\bmusim \w+'
+               r'|\bnianfan(?:\s*\d+)?\b', '', t)
     t = re.sub(r'\b(ii|iii|iv|vi|vii)\b\s*$', '', t.strip())
     t = re.sub(r'[^a-z0-9]+', ' ', t)
     out = []
@@ -290,6 +325,16 @@ def tails(strings: list[str]) -> set[str]:
     return out
 
 
+# ---- synopsis text
+
+WORD = re.compile(r'[a-z]+')
+
+
+def bigrams(text: str | None) -> set[str]:
+    ws = WORD.findall((text or '').lower())
+    return {a + ' ' + b for a, b in zip(ws, ws[1:])}
+
+
 # ---- a crawled record to a prepared item
 
 def prepare(rec: dict) -> dict:
@@ -301,16 +346,19 @@ def prepare(rec: dict) -> dict:
     k = kind(title, rec.get('type'), alt)
     named = seasons_from_title(title) or cjk_seasons(cjk)
     seasons = set() if k == 'film' else (named or sequel_number(title))
+    date = release_date(rec.get('released'))
     full = [' '.join(v) for v in variants(strings)]
     return {
         **rec,
         'title': title,
         'year': year_of(rec.get('released')),
-        'date': release_date(rec.get('released')),
+        'date': date,
+        'day': date or iso_day(rec.get('added')),
         'kind': k,
         'seasons': seasons,
         'sequel_only': not named,
         'final': bool(re.search(r'final season', title.lower())),
+        'nianfan': not seasons and bool(re.search(r'\bnianfan\b', title.lower())),
         'motion': bool(MOTION.search((alt or '') + title)),
         'variants': variants(strings),
         'squashed': {q for q in (re.sub(r'[^a-z0-9]', '', html.unescape(z).lower()) for z in strings) if len(q) >= 4},
@@ -319,6 +367,7 @@ def prepare(rec: dict) -> dict:
         'cjk': cjk_clean,
         'cjk_base': {b for b in (cjk_base(c) for c in cjk_clean) if len(b) >= 2},
         'names': names(rec.get('synopsis')),
+        'bigrams': bigrams(rec.get('synopsis')),
         'heads': heads(strings),
         'tails': tails(strings),
         'full': set(full),

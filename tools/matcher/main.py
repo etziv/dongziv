@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 
+import net
 from crawl import crawl
 from features import all_pairs
 from groups import SITES, build_groups, entries
@@ -55,7 +56,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--previous', type=Path, help='the last published matches.json (guard and timestamp)')
     ap.add_argument('--save-records', type=Path, help='also save the crawled records as catalog_<site>.json')
+    ap.add_argument('--cache', type=Path, help='keep raw pages here and reuse them on the next run')
     args = ap.parse_args(argv)
+    net.use_cache(args.cache)
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s', stream=sys.stderr)
 
     start = time.monotonic()

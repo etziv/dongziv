@@ -2,6 +2,10 @@ import collections
 import difflib
 from collections.abc import Iterator
 
+from normalize import days_apart
+
+SYN_NEAR = 0.25
+DAYS_CLOSE = 2
 PAIRS = (('donghuafast', 'anichin'), ('donghuaworld', 'anichin'), ('donghuafast', 'donghuaworld'))
 
 
@@ -27,6 +31,8 @@ def season_relation(a: dict, b: dict) -> str:
         return 'eq'
     if sa and sb:
         return 'eq' if sa & sb else 'conflict'
+    if a['nianfan'] or b['nianfan']:
+        return 'conflict' if (sb if a['nianfan'] else sa) == {1} else 'nianfan'
     if sa or sb:
         return 'one1' if (sa or sb) == {1} else 'one'
     return 'none'
@@ -42,6 +48,16 @@ def cjk_relation(a: dict, b: dict) -> str | None:
             if min(len(p), len(q)) >= 2 and (p in q or q in p):
                 return 'contain'
     return None
+
+
+def synopsis_similarity(a: dict, b: dict) -> float:
+    x, y = a['bigrams'], b['bigrams']
+    return len(x & y) / len(x | y) if x and y else 0.0
+
+
+def final_on_one_side(a: dict, b: dict) -> bool:
+    return (a['final'] and not a['seasons'] and bool(b['seasons'])) or (
+        b['final'] and not b['seasons'] and bool(a['seasons']))
 
 
 def unique_names(items: list[dict]) -> collections.Counter:
@@ -86,6 +102,9 @@ def pair_features(a: dict, b: dict, uniq_a: collections.Counter, uniq_b: collect
         'seqflag': (a['sequel_only'] and bool(a['seasons']), b['sequel_only'] and bool(b['seasons'])),
         'first': (fa, fb),
         'seasons': (sorted(a['seasons']), sorted(b['seasons'])),
+        'syn': synopsis_similarity(a, b),
+        'days': days_apart(a['day'], b['day']),
+        'final1': final_on_one_side(a, b),
     }
 
 
@@ -121,7 +140,9 @@ def candidates(A: list[dict], B: list[dict]) -> Iterator[tuple[dict, dict]]:
 
 
 def has_evidence(f: dict) -> bool:
-    return bool(f['cjk'] or f['ts'] >= 0.34 or f['acr'] or f['nm'] or (f['date'] and f['lat_close']))
+    near_day = f['days'] is not None and f['days'] <= DAYS_CLOSE
+    return bool(f['cjk'] or f['ts'] >= 0.34 or f['acr'] or f['nm'] or (f['date'] and f['lat_close'])
+                or f['syn'] >= SYN_NEAR or (near_day and f['lat_close']))
 
 
 def all_pairs(items: dict[str, list[dict]]) -> Iterator[tuple[dict, dict, dict]]:
