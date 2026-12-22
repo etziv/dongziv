@@ -2,6 +2,7 @@ package com.dongziv
 
 import android.util.Base64
 import android.util.Log
+import com.dongziv.common.ExpiringCache
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.app
@@ -21,7 +22,12 @@ object DonghuaWorld {
     const val BASE = "https://donghuaworld.com"
     const val LABEL = "DonghuaWorld"
     private const val TIMEOUT = 15L
-    private const val SERVER_TIMEOUT_MS = 10_000L
+    private const val SERVER_TIMEOUT_MS = 8_000L
+    private const val SERIES_CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val SERIES_CACHE_SIZE = 16
+    private val NUMBER = Regex("""\d+""")
+    private val ABSOLUTE = Regex("""\[(\d+)]""")
+    private val YEAR = Regex("""\d{4}""")
 
     data class Card(val path: String, val title: String, val poster: String?, val type: String?) {
         val isAi get() = type?.contains("ai", ignoreCase = true) == true
@@ -87,15 +93,15 @@ object DonghuaWorld {
     suspend fun search(query: String): List<Card> =
         page("$BASE/?s=${URLEncoder.encode(query, "UTF-8")}").select("div.listupd article.bs").mapNotNull { it.toCard() }
 
-    private fun number(label: String): Int? = Regex("""\d+""").find(label)?.value?.toIntOrNull()
+    private fun number(label: String): Int? = NUMBER.find(label)?.value?.toIntOrNull()
 
-    private fun absolute(label: String): Int? = Regex("""\[(\d+)]""").find(label)?.groupValues?.get(1)?.toIntOrNull()
+    private fun absolute(label: String): Int? = ABSOLUTE.find(label)?.groupValues?.get(1)?.toIntOrNull()
 
-    private val dateFormat = SimpleDateFormat("MMMM d, yyyy", Locale.ENGLISH)
+    private val seriesCache = ExpiringCache<Series?>(SERIES_CACHE_TTL_MS, SERIES_CACHE_SIZE)
 
-    private fun date(text: String?): Long? = text?.trim()?.let { runCatching { dateFormat.parse(it)?.time }.getOrNull() }
+    suspend fun series(path: String): Series? = seriesCache.getOrLoad(Matches.normalize(path)) { fetchSeries(path) }
 
-    suspend fun series(path: String): Series? {
+    private suspend fun fetchSeries(path: String): Series? {
         val doc = page(urlOf(path))
         val title = doc.selectFirst("h1.entry-title")?.text()?.trim() ?: return null
         val info = doc.selectFirst("div.bigcontent") ?: doc
@@ -105,7 +111,7 @@ object DonghuaWorld {
         val episodes = doc.select("div.eplister li a[href]").mapNotNull { a ->
             val label = a.selectFirst("div.epl-num")?.text()?.trim().orEmpty()
             Episode(number(label), pathOf(a.absUrl("href")), label.ifBlank { a.selectFirst("div.epl-title")?.text().orEmpty() },
-                absolute(label), date(a.selectFirst("div.epl-date")?.text()))
+                absolute(label), parseAirDate(a.selectFirst("div.epl-date")?.text()))
         }.reversed()
         return Series(
             path = Matches.normalize(path),
@@ -115,7 +121,7 @@ object DonghuaWorld {
             tags = info.select("div.genxed a").map { it.text() },
             type = spe["type"],
             status = spe["status"],
-            year = spe["released"]?.let { Regex("""\d{4}""").find(it)?.value?.toIntOrNull() },
+            year = spe["released"]?.let { YEAR.find(it)?.value?.toIntOrNull() },
             alt = info.selectFirst("span.alter")?.text()?.trim()?.ifBlank { null },
             released = spe["released"],
             episodes = episodes,
@@ -140,3 +146,10 @@ object DonghuaWorld {
         }
     }
 }
+
+private val airDateFormat = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue() = SimpleDateFormat("MMMM d, yyyy", Locale.ENGLISH)
+}
+
+internal fun parseAirDate(text: String?): Long? =
+    text?.trim()?.let { runCatching { airDateFormat.get()?.parse(it)?.time }.getOrNull() }

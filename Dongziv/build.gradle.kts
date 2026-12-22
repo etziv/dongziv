@@ -1,4 +1,4 @@
-version = 4
+version = 5
 
 cloudstream {
     description = "Nonton donghua sub Indo dari beberapa sumber dalam satu katalog: judul yang sama digabung, episode saling melengkapi, server terbaik diutamakan."

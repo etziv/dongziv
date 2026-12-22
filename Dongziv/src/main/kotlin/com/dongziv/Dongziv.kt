@@ -1,11 +1,11 @@
 package com.dongziv
 
-import com.dongziv.common.DomainResolver
-import com.dongziv.common.LocalProxy
-import com.dongziv.common.DonghuaMatcher
-import com.dongziv.common.TitleMatcher
-
 import android.util.Log
+import com.dongziv.common.DomainResolver
+import com.dongziv.common.DonghuaMatcher
+import com.dongziv.common.LocalProxy
+import com.dongziv.common.TitleMatcher
+import com.dongziv.common.valueOr
 import com.lagradost.cloudstream3.DubStatus
 import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.ErrorLoadingException
@@ -22,7 +22,6 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.addEpisodes
 import com.lagradost.cloudstream3.addSub
 import com.lagradost.cloudstream3.amap
-import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.base64Decode
 import com.lagradost.cloudstream3.fixUrl
 import com.lagradost.cloudstream3.mainPageOf
@@ -31,6 +30,8 @@ import com.lagradost.cloudstream3.newAnimeSearchResponse
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import java.net.URI
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
@@ -40,9 +41,7 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import java.net.URI
-import java.text.SimpleDateFormat
-import java.util.Locale
+
 
 class Dongziv : MainAPI() {
     override var mainUrl: String
@@ -54,12 +53,13 @@ class Dongziv : MainAPI() {
     override val hasQuickSearch = true
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA)
+    override val loadTimeoutMs = 15_000L
+    val skipTrackerLookup = true
 
     companion object {
         const val DEFAULT_DOMAIN = "https://anichin.moe"
 
-
-        private const val SERVER_TIMEOUT_MS = 10_000L
+        private const val SERVER_TIMEOUT_MS = 8_000L
 
         private const val BROWSER_UA =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
@@ -71,6 +71,12 @@ class Dongziv : MainAPI() {
         private const val AI_DONGHUA_SECTION = "donghuaworld-ai"
         private const val INDEX_TTL_MS = 60 * 60 * 1000L
         private const val AIR_DATE_TOLERANCE_MS = 3 * 24 * 60 * 60 * 1000L
+
+        private val CARD_EPISODE = Regex("""(?i)ep\.?\s*(\d+)""")
+        private val EPISODE_NUMBER = Regex("""(\d+(?:\.\d+)?)""")
+        private val SUBTITLE_SUFFIX = Regex("""(?i)\s*subtitle\s+indonesia\s*$""")
+        private val AD_MARKER = Regex("""(?i)\s*\[(ads|setting dns|use vpn|banyak iklan[^]]*|ganti server[^]]*|sekarang banyak[^]]*)]""")
+        private val WHITESPACE = Regex("""\s+""")
 
         private val indexLock = Mutex()
         private var indexCache: List<Pair<String, String>> = emptyList()
@@ -112,33 +118,15 @@ class Dongziv : MainAPI() {
 
     private fun rebase(url: String) = domains.rebase(url)
 
-    private suspend fun fetch(url: String): Document {
-        val domainUsed = mainUrl
-        repeat(2) {
-            tryFetch(url)?.let { return it }
-        }
-        if (domains.refresh(domainUsed)) {
-            tryFetch(url)?.let { return it }
-        }
-        throw ErrorLoadingException("Anichin tidak dapat diakses, coba lagi nanti")
-    }
-
     private val pageCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Document>>()
 
     private fun isListing(url: String) = url.trimEnd('/') == mainUrl || "/page/" in url || "/anime/?" in url || url.contains("list-mode")
 
-    private suspend fun tryFetch(url: String): Document? {
+    private suspend fun fetch(url: String): Document {
         val cached = pageCache[url]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60 * 1000L }?.second
         if (cached != null) return cached.clone()
-        return tryFetchNetwork(url)?.also { if (isListing(url)) pageCache[url] = System.currentTimeMillis() to it.clone() }
-    }
-
-    private suspend fun tryFetchNetwork(url: String): Document? {
-        val res = runCatching { app.get(rebase(url), timeout = 15L) }.getOrNull() ?: return null
-        if (!res.isSuccessful) return null
-        val doc = res.document
-        if (!isAnichinPage(doc)) return null
-        DomainResolver.origin(res.url)?.takeIf { it != mainUrl }?.let { domains.update(it) }
+        val doc = domains.fetch(url).valueOr("Anichin")
+        if (isListing(url)) pageCache[url] = System.currentTimeMillis() to doc.clone()
         return doc
     }
 
@@ -166,7 +154,7 @@ class Dongziv : MainAPI() {
             ?: link.attr("title").ifBlank { selectFirst("h2")?.text() }
             ?: return null
         val episode = selectFirst("span.epx")?.text()
-            ?.let { Regex("""(?i)ep\.?\s*(\d+)""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+            ?.let { CARD_EPISODE.find(it)?.groupValues?.get(1)?.toIntOrNull() }
         return newAnimeSearchResponse(title, href, typeOf(selectFirst("div.typez")?.text())) {
             posterUrl = image()
             posterHeaders = imageHeaders
@@ -226,7 +214,12 @@ class Dongziv : MainAPI() {
             addSub(episode)
         }
 
-    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse =
+        runCatching { cachedMainPage(page, request) }
+            .onFailure { if (it is CancellationException) throw it else Log.w(name, "${request.name}: $it") }
+            .getOrElse { newHomePageResponse(request.name, emptyList(), hasNext = false) }
+
+    private suspend fun cachedMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         if (page > 1) return fetchMainPage(page, request)
         val cached = HomeCache.get(request.data) {
             HomeCache.put(request.data, fetchMainPage(1, request).items.flatMap { it.list }.map { it.toCacheItem() })
@@ -274,7 +267,7 @@ class Dongziv : MainAPI() {
                 .select("div.listupd article.bs").mapNotNull { it.toSearchResult() }
         }.getOrDefault(emptyList())
         val matches = matchesDeferred.await()
-        val words = query.lowercase().split(Regex("""\s+""")).filter { it.isNotBlank() }
+        val words = query.lowercase().split(WHITESPACE).filter { it.isNotBlank() }
         val donghuaFast = dfDeferred.await()
             .filter { df -> words.all { df.title.lowercase().contains(it) } }
             .filter { df ->
@@ -295,10 +288,9 @@ class Dongziv : MainAPI() {
     // ----------------------------------------------------------------- load
 
     override suspend fun load(url: String): LoadResponse {
-        val matches = Matches.index()
         if (DonghuaWorld.isDonghuaWorld(url)) {
             val path = DonghuaWorld.pathOf(url)
-            val group = matches.donghuaworld(path)?.takeIf { it.dwSameNumbering }
+            val group = Matches.index().donghuaworld(path)?.takeIf { it.dwSameNumbering }
             return when {
                 group?.anichin != null -> loadAnichin(mainUrl + group.anichin, group)
                 group?.donghuafast != null -> loadDonghuaFastEntry(group.donghuafast, group)
@@ -307,7 +299,7 @@ class Dongziv : MainAPI() {
         }
         if (DonghuaFast.isDonghuaFast(url)) {
             val id = DonghuaFast.idOf(url) ?: throw ErrorLoadingException("URL DonghuaFast tidak valid")
-            val group = matches.donghuafast(id)
+            val group = Matches.index().donghuafast(id)
             if (group?.anichin != null) return loadAnichin(mainUrl + group.anichin, group)
             if (group == null) {
                 val df = DonghuaFast.anime(id) ?: throw ErrorLoadingException("DonghuaFast tidak dapat diakses")
@@ -319,17 +311,11 @@ class Dongziv : MainAPI() {
         return loadAnichin(url, null)
     }
 
-    private val dateFormat = SimpleDateFormat("MMMM d, yyyy", Locale.ENGLISH)
-
-    private fun parseDate(text: String?): Long? = text?.trim()?.let {
-        runCatching { dateFormat.parse(it)?.time }.getOrNull()
-    }
-
     private fun episodeNumber(text: String?): Int? =
-        text?.let { Regex("""(\d+(?:\.\d+)?)""").find(it)?.groupValues?.get(1)?.toDoubleOrNull()?.toInt() }
+        text?.let { EPISODE_NUMBER.find(it)?.groupValues?.get(1)?.toDoubleOrNull()?.toInt() }
 
     private fun shortEpisodeName(name: String?, series: String): String? = name
-        ?.replace(Regex("""(?i)\s*subtitle\s+indonesia\s*$"""), "")
+        ?.replace(SUBTITLE_SUFFIX, "")
         ?.let { if (it.startsWith(series, ignoreCase = true)) it.substring(series.length) else it }
         ?.trim(' ', '-', ':', '|')
         ?.ifBlank { null }
@@ -502,7 +488,7 @@ class Dongziv : MainAPI() {
     }
 
     private suspend fun loadAnichin(url: String, preset: Matches.Group?): LoadResponse = coroutineScope {
-        val matches = Matches.index()
+        val matchesDeferred = async { Matches.index() }
         val doc = fetch(url)
         val isSeries = doc.selectFirst("div.eplister") != null
         val info = if (isSeries) doc.selectFirst("div.bigcontent") ?: doc else doc.selectFirst("div.single-info") ?: doc
@@ -516,7 +502,7 @@ class Dongziv : MainAPI() {
             doc.selectFirst("div.headlist div.det h2 a, div.nvs.nvsc a, div.ts-breadcrumb span:nth-child(2) a")
                 ?.attr("href")?.let { fixUrl(it) } ?: rebase(url)
         }
-        val group = preset ?: matches.anichin(java.net.URI(seriesUrl).path)
+        val group = preset ?: matchesDeferred.await().anichin(java.net.URI(seriesUrl).path)
 
         val spe = info.select("div.spe span").associate { span ->
             span.selectFirst("b")?.text()?.trim()?.trimEnd(':')?.lowercase().orEmpty() to
@@ -549,7 +535,7 @@ class Dongziv : MainAPI() {
             newEpisode(fixUrl(href), initializer = {
                 name = shortEpisodeName(epTitle, title)
                 episode = episodeNumber(numText) ?: episodeNumber(epTitle?.substringAfter("Episode", ""))
-                date = parseDate(dateText)
+                date = parseAirDate(dateText)
                 posterUrl = (a.selectFirst("div.thumbnel")?.image() ?: seriesPoster)?.let { LocalProxy.imageUrl(it) }
             })
         }.reversed()
@@ -591,7 +577,7 @@ class Dongziv : MainAPI() {
     // ---------------------------------------------------------------- links
 
     private fun cleanLabel(label: String): String = label
-        .replace(Regex("""(?i)\s*\[(ads|setting dns|use vpn|banyak iklan[^]]*|ganti server[^]]*|sekarang banyak[^]]*)]"""), "")
+        .replace(AD_MARKER, "")
         .trim()
         .ifBlank { "Server" }
 

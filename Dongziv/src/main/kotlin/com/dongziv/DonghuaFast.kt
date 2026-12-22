@@ -2,6 +2,7 @@ package com.dongziv
 
 import android.util.Base64
 import android.util.Log
+import com.dongziv.common.ExpiringCache
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.newSubtitleFile
@@ -22,6 +23,11 @@ object DonghuaFast {
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
     private const val TIMEOUT = 15L
     private const val CATALOG_TTL_MS = 30 * 60 * 1000L
+    private const val ANIME_CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val ANIME_CACHE_SIZE = 16
+    private const val SHEET_CACHE_TTL_MS = 10 * 60 * 1000L
+    private const val SHEET_CSV =
+        "https://docs.google.com/spreadsheets/d/e/2PACX-1vTlt5mlyjooF95OBhR94NLtKxYMlOPzIr4xbiPM27iVXq4_f40gHKxLlXkwQrzCG6LM-WpK58p_hKtN/pub?gid=301438118&single=true&output=csv"
 
     val imageHeaders = mapOf("User-Agent" to UA)
 
@@ -134,7 +140,11 @@ object DonghuaFast {
         catalogCache
     }
 
-    suspend fun anime(id: String): Anime? {
+    private val animeCache = ExpiringCache<Anime?>(ANIME_CACHE_TTL_MS, ANIME_CACHE_SIZE)
+
+    suspend fun anime(id: String): Anime? = animeCache.getOrLoad(id) { fetchAnime(id) }
+
+    private suspend fun fetchAnime(id: String): Anime? {
         val root = data("/donghua/$id", "anime") ?: return null
         val anime = root["anime"] as? Map<*, *> ?: return null
         val info = anime.toTitle() ?: return null
@@ -199,12 +209,11 @@ object DonghuaFast {
         }
     }
 
+    private val sheetCache = ExpiringCache<List<List<String>>>(SHEET_CACHE_TTL_MS, 1)
+
     private suspend fun sheetPlayer(key: String, subs: (SubtitleFile) -> Unit, emit: (ExtractorLink) -> Unit) {
-        val csv = app.get(
-            "https://docs.google.com/spreadsheets/d/e/2PACX-1vTlt5mlyjooF95OBhR94NLtKxYMlOPzIr4xbiPM27iVXq4_f40gHKxLlXkwQrzCG6LM-WpK58p_hKtN/pub?gid=301438118&single=true&output=csv",
-            timeout = TIMEOUT,
-        ).text
-        val row = parseCsv(csv).firstOrNull { it.firstOrNull() == key } ?: return
+        val rows = sheetCache.getOrLoad(SHEET_CSV) { parseCsv(app.get(SHEET_CSV, timeout = TIMEOUT).text) }
+        val row = rows.firstOrNull { it.firstOrNull() == key } ?: return
         val json = JSONObject(row.getOrNull(1) ?: return)
         json.optJSONArray("sources")?.let { list ->
             for (i in 0 until list.length()) list.optJSONObject(i)?.optString("url")?.let { video("Player", it, emit) }

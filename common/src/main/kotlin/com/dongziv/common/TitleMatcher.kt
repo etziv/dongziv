@@ -13,19 +13,26 @@ object TitleMatcher {
         "ii" to "2", "iii" to "3", "iv" to "4")
     private val aliases = mapOf("btth" to listOf("battle", "through", "heavens"))
     private val seasonToken = Regex("""s\d+""")
+    private val bracketed = Regex("""\[[^]]*]""")
+    private val possessive = Regex("""'s\b""")
+    private val seasonWord = Regex("""\bseason\s*(\d+)|\bs(\d+)\b""")
+    private val nonAlphanumeric = Regex("""[^a-z0-9]+""")
+    private val shortNumber = Regex("""\d{1,2}""")
+    private val number = Regex("""\d+""")
+    private val trailingParenthesis = Regex("""^(.*?)\(([^)]+)\)\s*$""")
 
     private data class Parsed(val words: List<String>, val season: String?)
 
     private fun tokens(title: String): List<String> {
         var t = Parser.unescapeEntities(title, false).lowercase().replace('’', '\'').replace('‘', '\'')
-        t = t.replace(Regex("""\[[^]]*]"""), " ")
-            .replace(Regex("""'s\b"""), "s")
-            .replace(Regex("""\bseason\s*(\d+)|\bs(\d+)\b""")) { " s" + (it.groupValues[1].ifEmpty { it.groupValues[2] }) + " " }
-            .replace(Regex("""[^a-z0-9]+"""), " ")
+        t = t.replace(bracketed, " ")
+            .replace(possessive, "s")
+            .replace(seasonWord) { " s" + (it.groupValues[1].ifEmpty { it.groupValues[2] }) + " " }
+            .replace(nonAlphanumeric, " ")
         val toks = t.split(' ').filter { it.isNotBlank() }
             .flatMap { aliases[it] ?: listOf(wordNumbers[it] ?: it) }
             .toMutableList()
-        if (toks.size >= 2 && toks.last().matches(Regex("""\d{1,2}""")) && !toks[toks.size - 2].matches(Regex("""\d+"""))) {
+        if (toks.size >= 2 && toks.last().matches(shortNumber) && !toks[toks.size - 2].matches(number)) {
             toks[toks.size - 1] = "s" + toks.last()
         }
         return toks
@@ -41,7 +48,7 @@ object TitleMatcher {
 
     private fun variants(title: String): List<String> {
         val t = title.trim()
-        val m = Regex("""^(.*?)\(([^)]+)\)\s*$""").find(t) ?: return listOf(t)
+        val m = trailingParenthesis.find(t) ?: return listOf(t)
         return listOf(t, m.groupValues[1].trim(), m.groupValues[2].trim())
     }
 

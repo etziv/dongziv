@@ -3,15 +3,16 @@ package com.dongziv.common
 import android.util.Log
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
+import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.app
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import java.io.InterruptedIOException
 import java.net.URI
 
 class DomainResolver(
@@ -27,6 +28,11 @@ class DomainResolver(
     companion object {
         const val REMOTE_DOMAINS = "https://raw.githubusercontent.com/etziv/zivstream/main/domains.json"
         private const val TAG = "DomainResolver"
+        private const val PAGE_TIMEOUT_S = 15L
+        private const val FAILED_SEARCH_RETRY_MS = 5 * 60 * 1000L
+        private val HREF = Regex("""href=["'](https?://[^"'#]+)""")
+        private val NEW_DOMAIN = Regex("""newDomain\s*=\s*['"](https?://[^'"]+)""")
+        private val META_REFRESH = Regex("""http-equiv=["']refresh["'][^>]*url=(https?://[^"'>\s]+)""", RegexOption.IGNORE_CASE)
 
         fun origin(url: String): String? = runCatching {
             URI(url.trim()).let { if (it.host == null) null else "${it.scheme ?: "https"}://${it.host}" }
@@ -35,7 +41,7 @@ class DomainResolver(
 
     private val domainKey = storageKey
     private val historyKey = "${storageKey}_HISTORY"
-    private val lock = Mutex()
+    private val search = SharedSearch(FAILED_SEARCH_RETRY_MS)
 
     @Volatile
     var current: String = load(domainKey)?.let(::origin) ?: default.trimEnd('/')
@@ -71,19 +77,45 @@ class DomainResolver(
         }
     }
 
-    suspend fun refresh(failed: String): Boolean = lock.withLock {
-        if (current != failed) return@withLock true
+    suspend fun fetch(url: String): Attempt<Document> {
+        val domainUsed = current
+        return recover(
+            request = { page(url) },
+            isDomainAlive = { probe(domainUsed)?.also(::update) == domainUsed },
+            refresh = { refresh(domainUsed) },
+        )
+    }
 
+    private suspend fun page(url: String): Attempt<Document> {
+        val res = try {
+            app.get(rebase(url), timeout = PAGE_TIMEOUT_S)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return Attempt.Unreachable(timedOut = e is InterruptedIOException)
+        }
+        val doc = res.document
+        if (!isSitePage(doc)) return Attempt.Rejected(res.code, isSitePage = false)
+        if (!res.isSuccessful) return Attempt.Rejected(res.code, isSitePage = true)
+        origin(res.url)?.let(::update)
+        return Attempt.Page(doc)
+    }
+
+    suspend fun refresh(failed: String): Boolean {
+        if (current != failed) return true
+        search.run { discover(failed) }
+        return current != failed
+    }
+
+    private suspend fun discover(failed: String): Boolean {
+        if (current != failed) return true
         val hints = coroutineScope {
             (listOf(async { fromRemote() }) + landingPages.map { async { fromLanding(it) } }).awaitAll()
         }.flatten()
         val candidates = (hints + mirrors).mapNotNull(::origin).distinct().filter { it != failed }
-        if (candidates.isEmpty()) return@withLock false
-
-        val checked = coroutineScope { candidates.map { async { probe(it) } }.awaitAll() }
-        val found = checked.firstOrNull { it != null } ?: return@withLock false
+        val found = firstInOrder(candidates) { probe(it) } ?: return false
         update(found)
-        current != failed
+        return true
     }
 
     private suspend fun fromRemote(): List<String> = runCatching {
@@ -100,14 +132,13 @@ class DomainResolver(
         val res = app.get(url, timeout = 15L)
         val html = res.text
         val patternLinks = hintPattern?.let { pattern ->
-            Regex("""href=["'](https?://[^"'#]+)""").findAll(html).map { it.groupValues[1] }
+            HREF.findAll(html).map { it.groupValues[1] }
                 .filter { pattern.containsMatchIn(it) }.toList()
         }.orEmpty()
         listOfNotNull(
             res.url.takeIf { hintPattern?.containsMatchIn(it) == true },
-            Regex("""newDomain\s*=\s*['"](https?://[^'"]+)""").find(html)?.groupValues?.get(1),
-            Regex("""http-equiv=["']refresh["'][^>]*url=(https?://[^"'>\s]+)""", RegexOption.IGNORE_CASE)
-                .find(html)?.groupValues?.get(1),
+            NEW_DOMAIN.find(html)?.groupValues?.get(1),
+            META_REFRESH.find(html)?.groupValues?.get(1),
             Jsoup.parse(html).selectFirst("link[rel=canonical]")?.attr("href")?.takeIf { it.startsWith("http") },
         ) + patternLinks + (hintParser?.let { parse -> runCatching { parse(html) }.getOrNull() }.orEmpty())
     }.getOrDefault(emptyList())
@@ -116,4 +147,10 @@ class DomainResolver(
         val res = app.get("$candidate/", timeout = 10L)
         if (res.isSuccessful && isSitePage(res.document)) origin(res.url) else null
     }.getOrNull()
+}
+
+fun <T> Attempt<T>.valueOr(site: String): T = when (this) {
+    is Attempt.Page -> value
+    is Attempt.Rejected -> throw ErrorLoadingException("$site: halaman tidak tersedia (HTTP $status)")
+    is Attempt.Unreachable -> throw ErrorLoadingException("$site tidak dapat diakses, coba lagi nanti")
 }

@@ -1,4 +1,4 @@
-version = 1
+version = 2
 
 cloudstream {
     description = "Nonton film, drama Asia dan serial barat sub Indo dari LK21 (lk21official + NontonDrama)."

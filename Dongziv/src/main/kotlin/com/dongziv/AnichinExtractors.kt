@@ -3,6 +3,7 @@ package com.dongziv
 import com.dongziv.common.AbyssExtractor
 import com.dongziv.common.DomainResolver
 import com.dongziv.common.LocalProxy
+import com.dongziv.common.fastest
 
 import android.util.Base64
 import android.util.Log
@@ -119,42 +120,53 @@ object AnichinExtractors {
         if (!sniff(label, url, referer, emit)) loadExtractor(url, referer, subs) { emit(it) }
     }
 
-    private suspend fun sniff(label: String, url: String, referer: String, emit: Emit, timeout: Long = TIMEOUT): Boolean {
+    private val packedRegex = Regex("""eval\(function\(p,a,c,k,e,d\).*?\.split\('\|'\).*?\)\)""", RegexOption.DOT_MATCHES_ALL)
+
+    private class Media(val url: String, val referer: String, val type: ExtractorLinkType)
+
+    private suspend fun sniff(label: String, url: String, referer: String, emit: Emit): Boolean {
+        val media = findMedia(url, referer, TIMEOUT) ?: return false
+        link(label, media.url, media.referer, type = media.type, emit = emit)
+        return true
+    }
+
+    private suspend fun findMedia(url: String, referer: String, timeout: Long): Media? {
         val res = runCatching { app.get(url, referer = referer, headers = mapOf("User-Agent" to UA), timeout = timeout) }
             .getOrNull()
-        val page = res?.takeIf { it.isSuccessful }?.text ?: return false
+        val page = res?.takeIf { it.isSuccessful }?.text ?: return null
         val pageUrl = res.url
         val script = buildString {
             append(page)
-            Regex("""eval\(function\(p,a,c,k,e,d\).*?\.split\('\|'\).*?\)\)""", RegexOption.DOT_MATCHES_ALL)
-                .findAll(page).forEach { packed ->
-                    runCatching { JsUnpacker(packed.value).unpack() }.getOrNull()?.let { append('\n').append(it) }
-                }
+            packedRegex.findAll(page).forEach { packed ->
+                runCatching { JsUnpacker(packed.value).unpack() }.getOrNull()?.let { append('\n').append(it) }
+            }
         }
         val hls = hlsLinksRegex.findAll(script).associate { it.groupValues[1] to it.groupValues[2] }
         val candidate = listOf("hls2", "hls4", "hls3").firstNotNullOfOrNull { hls[it] }
             ?: fileRegex.find(script)?.groupValues?.get(1)
             ?: anyMediaRegex.find(script)?.value
-            ?: return false
+            ?: return null
         val media = if (candidate.startsWith("http")) candidate else origin(pageUrl) + "/" + candidate.removePrefix("/")
         val type = if (media.contains(".mp4") && !media.contains(".m3u8")) ExtractorLinkType.VIDEO
         else ExtractorLinkType.M3U8
-        link(label, media, origin(pageUrl) + "/", type = type, emit = emit)
-        return true
+        return Media(media, origin(pageUrl) + "/", type)
     }
 
     // ------------------------------------------------------------- StreamHG
 
+    private const val MIRROR_TIMEOUT_S = 8L
     private val streamHgMirrors = listOf("vibuxer.com", "hanerix.com", "audinifer.com")
+    private val streamHgId = Regex("""/(?:e|v|f)/([A-Za-z0-9]+)""")
+
+    private fun isStreamHgRedirector(host: String) = host.startsWith("hgcloud") || host.startsWith("hglink")
 
     private suspend fun streamhg(label: String, url: String, referer: String, subs: Subs, emit: Emit) {
-        if (sniff(label, url, referer, emit)) return
-        val id = Regex("""/(?:e|v|f)/([A-Za-z0-9]+)""").find(url)?.groupValues?.get(1)
-            ?: return generic(label, url, referer, subs, emit)
+        val host = runCatching { URI(url).host?.lowercase() }.getOrNull().orEmpty()
+        if (!isStreamHgRedirector(host) && sniff(label, url, referer, emit)) return
+        val id = streamHgId.find(url)?.groupValues?.get(1) ?: return generic(label, url, referer, subs, emit)
         val origin = origin(url) + "/"
-        for (mirror in streamHgMirrors) {
-            if (sniff(label, "https://$mirror/e/$id", origin, emit, timeout = 8L)) return
-        }
+        val media = fastest(streamHgMirrors) { findMedia("https://$it/e/$id", origin, MIRROR_TIMEOUT_S) }
+        if (media != null) return link(label, media.url, media.referer, type = media.type, emit = emit)
         loadExtractor(url, referer, subs) { emit(it) }
     }
 
@@ -313,18 +325,17 @@ object AnichinExtractors {
 
     // ---------------------------------------------------------------- D-Tube
 
+    private val dtubeNodes = listOf("https://nas1.d.tube", "https://nas2.d.tube")
+
     private suspend fun dtube(label: String, url: String, emit: Emit) {
         val id = Regex("""[?&]v=([^&]+)""").find(url)?.groupValues?.get(1)
             ?: url.trimEnd('/').substringAfterLast('/')
-        for (node in listOf("https://nas1.d.tube", "https://nas2.d.tube")) {
-            val master = "$node/videos/$id/master.m3u8"
-            val ok = runCatching { app.get(master, referer = "https://play.d.tube/", timeout = 8L).text.startsWith("#EXTM3U") }
-                .getOrDefault(false)
-            if (ok) {
-                link(label, master, "https://play.d.tube/", type = ExtractorLinkType.M3U8, emit = emit)
-                return
+        val master = fastest(dtubeNodes) { node ->
+            "$node/videos/$id/master.m3u8".takeIf {
+                app.get(it, referer = "https://play.d.tube/", timeout = MIRROR_TIMEOUT_S).text.startsWith("#EXTM3U")
             }
-        }
+        } ?: return
+        link(label, master, "https://play.d.tube/", type = ExtractorLinkType.M3U8, emit = emit)
     }
 
     // ----------------------------------------------------------------- Dood

@@ -2,6 +2,8 @@ package com.lk21
 
 import android.util.Log
 import com.dongziv.common.DomainResolver
+import com.dongziv.common.ExpiringCache
+import com.dongziv.common.valueOr
 import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
@@ -42,6 +44,7 @@ class LK21 : MainAPI() {
     override val hasQuickSearch = true
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Movie, TvType.AsianDrama, TvType.TvSeries)
+    override val loadTimeoutMs = 15_000L
 
     private enum class Site(val webType: String, val label: String) {
         MOVIE("movie", "LK21"),
@@ -56,7 +59,10 @@ class LK21 : MainAPI() {
 
         private const val SEARCH_API = "https://gudangvape.com/search.php"
 
-        private const val SERVER_TIMEOUT_MS = 10_000L
+        private const val SERVER_TIMEOUT_MS = 8_000L
+
+        private const val PAGE_CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val PAGE_CACHE_SIZE = 48
 
         private const val ONGOING_ONLY = "#ongoing"
 
@@ -109,24 +115,13 @@ class LK21 : MainAPI() {
 
     private val imageHeaders get() = mapOf("Referer" to "$mainUrl/")
 
+    private val pages = ExpiringCache<Document>(PAGE_CACHE_TTL_MS, PAGE_CACHE_SIZE)
+
     // ---------------------------------------------------------------- domain
 
     private suspend fun fetch(url: String, site: Site = siteOf(url)): Document {
         val domains = domains(site)
-        val domainUsed = domains.current
-        repeat(2) { tryFetch(url, site)?.let { return it } }
-        if (domains.refresh(domainUsed)) tryFetch(url, site)?.let { return it }
-        throw ErrorLoadingException("${site.label} tidak dapat diakses, coba lagi nanti")
-    }
-
-    private suspend fun tryFetch(url: String, site: Site): Document? {
-        val domains = domains(site)
-        val res = runCatching { app.get(domains.rebase(url), timeout = 15L) }.getOrNull() ?: return null
-        if (!res.isSuccessful) return null
-        val doc = res.document
-        if (!isPage(doc, site)) return null
-        DomainResolver.origin(res.url)?.let { domains.update(it) }
-        return doc
+        return pages.getOrLoad(domains.rebase(url).trimEnd('/')) { domains.fetch(url).valueOr(site.label) }
     }
 
     // ------------------------------------------------------------- listing
@@ -181,12 +176,12 @@ class LK21 : MainAPI() {
         val sources = request.data.split('|').map { source ->
             Site.entries.first { source.startsWith("${it.webType}:") } to source.substringAfter(':')
         }
-        val results = sources.amap { (site, section) ->
-            runCatching { listing(site, section, page) }.onFailure { if (it is CancellationException) throw it }
-        }
-        val lists = results.mapNotNull { it.getOrNull() }
-        if (lists.isEmpty()) throw results.first().exceptionOrNull() ?: ErrorLoadingException("Gagal memuat")
-        val longest = lists.maxOf { it.first.size }
+        val lists = sources.amap { (site, section) ->
+            runCatching { listing(site, section, page) }
+                .onFailure { if (it is CancellationException) throw it else Log.w(name, "${request.name} $section: $it") }
+                .getOrNull()
+        }.filterNotNull()
+        val longest = lists.maxOfOrNull { it.first.size } ?: 0
         val items = (0..<longest).flatMap { i -> lists.mapNotNull { it.first.getOrNull(i) } }.distinctBy { it.url }
         return newHomePageResponse(request.name, items, lists.any { it.second })
     }
@@ -201,9 +196,7 @@ class LK21 : MainAPI() {
         )
         val data = json.optJSONArray("data") ?: return emptyList()
         return (0 until data.length()).map { data.getJSONObject(it) }.map { item ->
-            val title = item.optString("title")
-                .replace(Regex("""\s*-\s*Series$"""), "")
-                .replace(Regex("""\s*\(\d{4}\)$"""), "")
+            val title = item.optString("title").replace(SERIES_SUFFIX, "").replace(YEAR_SUFFIX, "")
             val slug = item.optString("slug")
             val poster = item.optString("poster").ifBlank { null }?.let { POSTER_BASE + it }
             val year = item.optInt("year").takeIf { it > 0 }
@@ -243,8 +236,8 @@ class LK21 : MainAPI() {
 
         val heading = doc.selectFirst("div.movie-info h1, h1")?.text()?.trim()
             ?: throw ErrorLoadingException("Judul tidak ditemukan")
-        val year = Regex("""\((\d{4})\)\s*$""").find(heading)?.groupValues?.get(1)?.toIntOrNull()
-        val title = heading.replace(Regex("""\s*\(\d{4}\)\s*$"""), "")
+        val year = YEAR_SUFFIX.find(heading)?.groupValues?.get(1)?.toIntOrNull()
+        val title = heading.replace(YEAR_SUFFIX, "")
         val infoTags = doc.select("div.info-tag span").map { it.text().trim() }
         val type = if (infoTags.any { it.equals("West", true) }) TvType.TvSeries else TvType.AsianDrama
         val status = when {
@@ -317,7 +310,7 @@ class LK21 : MainAPI() {
             a.text().trim().ifBlank { a.attr("data-server") } to a.attr("data-url")
         }.ifEmpty {
             doc.select("iframe#main-player[src]").map { "Player" to it.attr("src") }
-        }.distinctBy { it.second }
+        }.distinctBy { it.second }.filterNot { (label, url) -> isCaptchaServer(label, url) }
 
         var found = false
         players.amap<Pair<String, String>, Unit> { (label, url) ->
@@ -335,22 +328,37 @@ class LK21 : MainAPI() {
     }
 }
 
-internal fun lk21SeriesSlug(url: String): String? =
-    Regex("""/nontondrama/?\?page=([^&#]+)""").find(url)?.groupValues?.get(1)
+private val SERIES_SLUG = Regex("""/nontondrama/?\?page=([^&#]+)""")
+private val DURATION = Regex("""^(?:(\d+)h)?\s*(?:(\d+)m)?$""")
+private val SERIES_SUFFIX = Regex("""\s*-\s*Series$""")
+private val YEAR_SUFFIX = Regex("""\s*\((\d{4})\)\s*$""")
+private val REDIRECT_DOMAINS = Regex("""const\s+domains\s*=\s*\[([^\]]*)]""")
+private val QUOTED = Regex("""['"]([^'"]+)['"]""")
+private val TV_START = Regex("""tvStart\s*=\s*(\d+)""")
+private val TV_MAX = Regex("""tvMax\s*=\s*(\d+)""")
+private val TV_PATTERN = Regex("""['"]tv['"]\s*\+\s*i\s*\+\s*['"]([^'"]+)['"]""")
+private val VIDEONODE_SERVER = Regex("""/iframe\d*/([^/]+)/""")
+private val CAPTCHA_SERVERS = setOf("cast", "byse")
+
+internal fun lk21SeriesSlug(url: String): String? = SERIES_SLUG.find(url)?.groupValues?.get(1)
+
+internal fun isCaptchaServer(label: String, url: String): Boolean =
+    label.trim().lowercase() in CAPTCHA_SERVERS ||
+        VIDEONODE_SERVER.find(url)?.groupValues?.get(1)?.lowercase() in CAPTCHA_SERVERS
 
 internal fun parseDuration(text: String): Int? {
-    val match = Regex("""^(?:(\d+)h)?\s*(?:(\d+)m)?$""").matchEntire(text.trim()) ?: return null
+    val match = DURATION.matchEntire(text.trim()) ?: return null
     val (h, m) = match.destructured
     if (h.isEmpty() && m.isEmpty()) return null
     return (h.toIntOrNull() ?: 0) * 60 + (m.toIntOrNull() ?: 0)
 }
 
 internal fun parseLk21Redirect(html: String): List<String> {
-    val list = Regex("""const\s+domains\s*=\s*\[([^\]]*)]""").find(html)?.groupValues?.get(1)
-        ?.let { Regex("""['"]([^'"]+)['"]""").findAll(it).map { m -> m.groupValues[1] }.toList() }.orEmpty()
-    val start = Regex("""tvStart\s*=\s*(\d+)""").find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 1
-    val end = Regex("""tvMax\s*=\s*(\d+)""").find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-    val pattern = Regex("""['"]tv['"]\s*\+\s*i\s*\+\s*['"]([^'"]+)['"]""").find(html)?.groupValues?.get(1)
+    val list = REDIRECT_DOMAINS.find(html)?.groupValues?.get(1)
+        ?.let { QUOTED.findAll(it).map { m -> m.groupValues[1] }.toList() }.orEmpty()
+    val start = TV_START.find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+    val end = TV_MAX.find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    val pattern = TV_PATTERN.find(html)?.groupValues?.get(1)
     val numbered = if (pattern != null && end >= start) (start..end).map { "tv$it$pattern" } else emptyList()
     return (list + numbered).map { "https://$it" }
 }

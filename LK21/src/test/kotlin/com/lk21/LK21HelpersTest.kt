@@ -1,7 +1,9 @@
 package com.lk21
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LK21HelpersTest {
@@ -43,5 +45,19 @@ class LK21HelpersTest {
             listOf("https://dramamu.lk21.de", "https://tv2.layanfilem.my", "https://tv3.layanfilem.my"),
             parseLk21Redirect(html),
         )
+    }
+
+    @Test
+    fun castServerIsSkipped() {
+        assertTrue(isCaptchaServer("CAST", "https://videonode.de/iframe3/cast/abc123"))
+        assertTrue(isCaptchaServer("Server 2", "https://videonode.de/iframe3/cast/abc123"))
+        assertTrue(isCaptchaServer(" cast ", "https://example.com/embed/x"))
+    }
+
+    @Test
+    fun playableServersAreKept() {
+        assertFalse(isCaptchaServer("P2P", "https://videonode.de/iframe3/p2p/abc123"))
+        assertFalse(isCaptchaServer("HYDRAX", "https://videonode.de/iframe3/hydrax/abc123"))
+        assertFalse(isCaptchaServer("Player", "https://example.com/embed/castle-movie"))
     }
 }

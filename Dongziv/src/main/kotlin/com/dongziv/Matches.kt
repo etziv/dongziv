@@ -2,6 +2,7 @@ package com.dongziv
 
 import android.util.Log
 import com.lagradost.cloudstream3.app
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -9,6 +10,7 @@ import org.json.JSONObject
 object Matches {
     private const val URL = "https://raw.githubusercontent.com/etziv/zivstream/data/matches.json"
     private const val TTL_MS = 6 * 60 * 60 * 1000L
+    private const val RETRY_MS = 5 * 60 * 1000L
 
     data class Group(
         val anichin: String?,
@@ -30,12 +32,12 @@ object Matches {
 
     private val lock = Mutex()
     private var cache = Index(emptyList())
-    private var loadedAt = 0L
+    private var nextLoadAt = 0L
 
     fun normalize(path: String): String = "/" + path.trim().trim('/') + "/"
 
     suspend fun index(): Index = lock.withLock {
-        if (System.currentTimeMillis() - loadedAt < TTL_MS) return cache
+        if (System.currentTimeMillis() < nextLoadAt) return cache
         runCatching {
             val groups = JSONObject(app.get(URL, timeout = 10L).text).getJSONArray("groups")
             (0 until groups.length()).map { i ->
@@ -50,9 +52,13 @@ object Matches {
             }
         }.onSuccess {
             cache = Index(it)
+            nextLoadAt = System.currentTimeMillis() + TTL_MS
             Log.i("Matches", "${it.size} grup judul")
-        }.onFailure { Log.w("Matches", "matches.json tidak terbaca: $it") }
-        loadedAt = System.currentTimeMillis()
+        }.onFailure {
+            if (it is CancellationException) throw it
+            nextLoadAt = System.currentTimeMillis() + RETRY_MS
+            Log.w("Matches", "matches.json tidak terbaca: $it")
+        }
         cache
     }
 }
