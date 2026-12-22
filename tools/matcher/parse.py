@@ -1,3 +1,4 @@
+import datetime
 import html
 import json
 import re
@@ -5,7 +6,7 @@ from urllib.parse import urljoin, urlparse
 
 import lxml.html
 
-from normalize import clean_synopsis, episode_number, overall_episode_number
+from normalize import clean_synopsis, episode_number, latest_episode, overall_episode_number
 
 
 def _cls(name: str) -> str:
@@ -44,13 +45,16 @@ def series_page(page: str, site: str, url: str) -> dict:
         if b:
             label = _text(b[0])
             spe[label.rstrip(':').strip()] = _text(span)[len(label):].strip()
-    nums, overall, bracketed = [], [], False
+    nums, overall, bracketed, dated = [], [], False, []
     for li in tree.xpath(f'//div[{_cls("eplister")}]//li'):
         num = li.xpath(f'.//div[{_cls("epl-num")}]')
         label = _text(num[0]) if num else None
         n = episode_number(label)
         if n is not None:
             nums.append(n)
+            day = _list_date(li.xpath(f'.//div[{_cls("epl-date")}]'))
+            if day:
+                dated.append([n, day])
         o = overall_episode_number(label)
         if o is not None:
             overall.append(o)
@@ -64,11 +68,25 @@ def series_page(page: str, site: str, url: str) -> dict:
         'synopsis': clean_synopsis(_text(desc) if desc is not None else None, title),
         'released': spe.get('Released') or spe.get('Tanggal rilis'),
         'type': spe.get('Type') or spe.get('Tipe'),
-        'latest_ep': max(nums) if nums else None,
+        'latest_ep': latest_episode(nums),
         'first_ep': min(nums) if nums else None,
         'overall_latest_ep': max(overall) if bracketed and overall else None,
         'overall_first_ep': min(overall) if bracketed and overall else None,
+        'meta': {k: v for k, v in spe.items() if k in META},
+        'ep_dates': dated,
     }
+
+
+META = {'Status', 'Network', 'Studio', 'Season', 'Negara', 'Country', 'Tipe', 'Type', 'Episode', 'Episodes',
+        'Released', 'Tanggal rilis', 'Duration', 'Durasi'}
+
+
+def _list_date(found) -> str | None:
+    text = _text(found[0]) if found else ''
+    try:
+        return datetime.datetime.strptime(text, '%B %d, %Y').date().isoformat()
+    except ValueError:
+        return None
 
 
 def devalue(body: str, key: str):
@@ -106,7 +124,8 @@ def _hydrate(flat: list, i: int, done: dict):
 def donghuafast_record(anime: dict, episodes: list[dict] | None) -> dict:
     title = (anime.get('title') or '').strip()
     synopsis = re.split(r'\n\s*\nNonton ', anime.get('synopsis') or '')[0].strip()
-    nums = [e['episode_number'] for e in episodes or [] if isinstance(e.get('episode_number'), (int, float))]
+    numbered = [e for e in episodes or [] if isinstance(e.get('episode_number'), (int, float))]
+    nums = [e['episode_number'] for e in numbered]
     return {
         'site': 'donghuafast',
         'key': anime['id'],
@@ -114,7 +133,11 @@ def donghuafast_record(anime: dict, episodes: list[dict] | None) -> dict:
         'alt': None,
         'synopsis': synopsis,
         'released': None,
+        'added': (anime.get('created_at') or '')[:10] or None,
         'type': anime.get('type'),
         'latest_ep': anime.get('latest_episode'),
         'first_ep': min(nums) if nums else None,
+        'meta': {k: anime[k] for k in ('status', 'type', 'created_at') if anime.get(k)},
+        'ep_dates': [[int(e['episode_number']), e['created_at'][:10]] for e in numbered
+                     if isinstance(e.get('created_at'), str)],
     }

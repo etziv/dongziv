@@ -1,3 +1,4 @@
+import csv
 import itertools
 import json
 import logging
@@ -8,11 +9,11 @@ from unittest import mock
 from pathlib import Path
 from urllib.parse import urlparse
 
-from features import all_pairs, episode_span
+from features import all_pairs, episode_span, pair_features, season_relation, unique_names
 from groups import build_groups, dw_numbering, entries
 import main
 from main import match, render
-from normalize import episode_number, overall_episode_number, prepare
+from normalize import days_apart, episode_number, iso_day, latest_episode, overall_episode_number, prepare, toks
 from parse import devalue, series_list, series_page
 from rules import rule_h
 
@@ -86,6 +87,95 @@ class GroundTruth(unittest.TestCase):
         soul_land_2 = by_an['/soul-land-2-the-unrivaled-tang-sect/']
         self.assertEqual(soul_land_2.get('donghuaworld'), '/anime/soul-land-2-the-unrivaled-tang-sect-3d/')
         self.assertNotEqual(by_an.get('/soul-land-season-2/', {}).get('donghuafast'), soul_land_2['donghuafast'])
+
+
+class Labels(unittest.TestCase):
+    FOUND = {
+        ('donghuafast', '04f3df11-fb39-4d1d-9d0f-355c81b8ed3f'): '/wukong/',
+        ('donghuafast', '0db961a3-f6e8-4eef-a308-4e5cc22e36ec'): '/the-great-ruler-3d/',
+        ('donghuafast', '668f35a3-653c-4da6-b5c9-d04b1430cb84'): '/eclipse-of-illusion-special-the-miasma-war/',
+        ('donghuafast', '73d12594-6919-45aa-8c4e-3c05612e29ee'): '/xi-xing-ji-asura-season-2/',
+        ('donghuafast', 'b9373f9f-b5cc-42c5-a06a-1ffbce5f1f1d'): '/the-great-ruler-chibi-kota-kecil-great-qian/',
+        ('donghuafast', 'd7568d74-dc8f-41b4-a5b5-32283cdd73f7'): '/tomb-of-fallen-gods-season-3/',
+        ('donghuafast', 'e7b7bb5b-9860-42cb-a8b0-60c08f570098'): '/stellar-transformation-final-season/',
+        ('donghuafast', 'fa5a04fb-22b7-48d9-a897-4b5098e3c637'): '/honor-of-kings-destiny-arc/',
+        ('donghuafast', '00234fe0-d0c8-4c6f-90a1-afb415f865a4'): '/btth-movie-battle-of-two-emperors/',
+        ('donghuaworld', '/anime/martial-master/'): '/martial-master/',
+        ('donghuaworld', '/anime/swallowed-the-universe-warrior-of-galaxy/'): '/swallowed-star/',
+        ('donghuaworld', '/anime/a-will-eternal-season-3/'): '/yi-nian-yong-heng-season-3/',
+        ('donghuaworld', '/anime/stellar-transformations-season-7/'): '/stellar-transformation-final-season/',
+        ('donghuaworld', '/anime/journey-to-the-west-the-mad-king-asura/'): '/xi-xing-ji-asura-mad-king/',
+        ('donghuaworld', '/anime/the-peak-of-true-martial-arts-season-2/'): '/peak-of-true-martial-arts/',
+        ('donghuaworld', '/anime/the-legend-of-sword-domain-season-3/'): '/the-legend-of-sword-domain/',
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        records = load_records()
+        items = {s: [prepare(r) for r in recs] for s, recs in records.items()}
+        pairs = [(a, b, f) for a, b, f in all_pairs(items) if rule_h(f)]
+        cls.accepted = {((a['site'], a['key']), (b['site'], b['key'])) for a, b, _ in pairs}
+        cls.anichin_of = {}
+        for g in build_groups(pairs):
+            for site, it in g.items():
+                if 'anichin' in g and site != 'anichin':
+                    cls.anichin_of[(site, it['key'])] = g['anichin']['key']
+        with (Path(__file__).parent / 'labels.tsv').open(encoding='utf-8', newline='') as f:
+            cls.rows = list(csv.DictReader(f, delimiter='\t'))
+
+    def test_no_different_pair_is_merged(self):
+        merged = [(r['title'], r['anichin_title']) for r in self.rows if r['label'] == 'DIFF' and (
+            ((r['site'], r['key']), ('anichin', r['anichin_key'])) in self.accepted
+            or self.anichin_of.get((r['site'], r['key'])) == r['anichin_key'])]
+        self.assertEqual(merged, [])
+
+    def test_same_series_with_other_titles_are_grouped(self):
+        same = [r for r in self.rows if r['label'] == 'SAME']
+        grouped = [r for r in same if self.anichin_of.get((r['site'], r['key'])) == r['anichin_key']]
+        print(f'\nlabels: {len(grouped)} of {len(same)} same-series pairs grouped', file=sys.stderr)
+        for key, anichin in self.FOUND.items():
+            self.assertEqual(self.anichin_of.get(key), anichin, key)
+
+
+class Helpers(unittest.TestCase):
+    def test_stray_episode_number_is_not_the_latest(self):
+        self.assertEqual(latest_episode(list(range(1, 721)) + [7574]), 720)
+        self.assertEqual(latest_episode(list(range(1, 13)) + [227, 389]), 12)
+        self.assertEqual(latest_episode([89, 91, 98, 99, 100]), 100)
+        self.assertEqual(latest_episode([1, 2, 3, 13]), 13)
+        self.assertEqual(latest_episode([4]), 4)
+        self.assertIsNone(latest_episode([]))
+
+    def test_nianfan_is_a_season_word(self):
+        self.assertEqual(toks('The Great Ruler Nianfan 2'), ['great', 'ruler'])
+        self.assertEqual(toks('Tomb of Fallen Gods Nianfan'), ['tomb', 'fallen', 'gods'])
+        nianfan = prepare({'site': 'donghuafast', 'key': 'x', 'title': 'Tomb of Fallen Gods Nianfan'})
+        self.assertTrue(nianfan['nianfan'])
+        self.assertEqual(prepare({'site': 'donghuafast', 'key': 'y', 'title': 'The Great Ruler Nianfan 2'})['seasons'], {2})
+        for title, relation in (('Tomb of Fallen Gods Season 3', 'nianfan'), ('Tomb of Fallen Gods Season 1', 'conflict')):
+            anichin = prepare({'site': 'anichin', 'key': title, 'title': title})
+            self.assertEqual(season_relation(nianfan, anichin), relation)
+
+    def test_days_between_release_and_added_dates(self):
+        self.assertEqual(iso_day('2025-05-31'), '2025-05-31')
+        self.assertIsNone(iso_day('2025-02-30'))
+        self.assertIsNone(iso_day('20250531'))
+        self.assertEqual(days_apart('2026-11-21', '2026-11-22'), 1)
+        self.assertEqual(days_apart('2024-12-31', '2025-01-01'), 1)
+        self.assertIsNone(days_apart(None, '2025-01-01'))
+        added = prepare({'site': 'donghuafast', 'key': 'x', 'title': 'X', 'added': '2025-05-31'})
+        released = prepare({'site': 'anichin', 'key': 'y', 'title': 'Y', 'released': 'May 31, 2025'})
+        self.assertEqual(days_apart(added['day'], released['day']), 0)
+
+    def test_same_synopsis_overrides_a_stray_latest_episode(self):
+        text = 'Saat kekuatan jahat menyebar dan ajaran sesat berkuasa, banyak orang hidup dalam kesengsaraan.'
+        df = prepare({'site': 'donghuafast', 'key': 'x', 'title': 'Wu Kong', 'synopsis': text, 'latest_ep': 389,
+                      'added': '2025-06-02'})
+        an = prepare({'site': 'anichin', 'key': 'y', 'title': 'WUKONG', 'synopsis': text, 'latest_ep': 12,
+                      'released': 'Jun 02, 2025'})
+        none = unique_names([])
+        self.assertTrue(rule_h(pair_features(df, an, none, none)))
+        self.assertFalse(rule_h(pair_features(df, {**an, 'day': '2025-09-02'}, none, none)))
 
 
 class Publishing(unittest.TestCase):
