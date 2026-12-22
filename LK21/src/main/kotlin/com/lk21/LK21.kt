@@ -170,12 +170,14 @@ class LK21 : MainAPI() {
         val section = source.removeSuffix(ONGOING_ONLY)
         val path = if (page <= 1) section else "$section/page/$page"
         val doc = fetch("${domains(site).current}/$path", site)
-        val cards = doc.select(CARDS)
-        val items = cards
+        val pageLinks = doc.select("ul.pagination a[href]").map { it.attr("href") }
+        val isRequestedPage = page <= 1 || pageLinks.any { Lk21Filter.linksToPage(it, page) }
+        if (!isRequestedPage) return emptyList<SearchResponse>() to false
+        val items = doc.select(CARDS)
             .filter { source == section || it.selectFirst("span.episode:not(.complete)") != null }
             .mapNotNull { it.toSearchResult(site, section) }
             .distinctBy { it.url }
-        val hasNext = doc.selectFirst("a[rel=next], .pagination a.next, a.next") != null || cards.size >= 20
+        val hasNext = pageLinks.any { Lk21Filter.linksToPage(it, page + 1) }
         return items to hasNext
     }
 
