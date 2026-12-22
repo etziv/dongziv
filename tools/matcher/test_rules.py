@@ -100,6 +100,7 @@ class Labels(unittest.TestCase):
         ('donghuafast', 'e7b7bb5b-9860-42cb-a8b0-60c08f570098'): '/stellar-transformation-final-season/',
         ('donghuafast', 'fa5a04fb-22b7-48d9-a897-4b5098e3c637'): '/honor-of-kings-destiny-arc/',
         ('donghuafast', '00234fe0-d0c8-4c6f-90a1-afb415f865a4'): '/btth-movie-battle-of-two-emperors/',
+        ('donghuafast', '44b88018-d660-40de-bc10-50c6c99b7706'): '/eclipse-of-illusion/',
         ('donghuaworld', '/anime/martial-master/'): '/martial-master/',
         ('donghuaworld', '/anime/swallowed-the-universe-warrior-of-galaxy/'): '/swallowed-star/',
         ('donghuaworld', '/anime/a-will-eternal-season-3/'): '/yi-nian-yong-heng-season-3/',
@@ -187,6 +188,23 @@ class Helpers(unittest.TestCase):
         self.assertTrue(far_off_production(f))
         self.assertFalse(rule_h(f))
         self.assertFalse(far_off_production(pair_features({**dw, 'latest_ep': 20}, an, none, none)))
+        new_season = {**dw, 'year': 2027, 'latest_ep': 3, 'first_ep': 1}
+        self.assertFalse(far_off_production(pair_features(new_season, an, none, none)))
+        longer_later = {**dw, 'year': 2027}
+        self.assertFalse(far_off_production(pair_features(longer_later, an, none, none)))
+
+    def test_same_release_day_needs_a_title_signal(self):
+        df = prepare({'site': 'donghuafast', 'key': 'x', 'title': 'Yun Shen Buzhi Meng', 'latest_ep': 3,
+                      'added': '2025-07-05'})
+        dw = prepare({'site': 'donghuaworld', 'key': 'y', 'title': 'Eclipse of Illusion',
+                      'alt': 'Veiled Dreams ,Yun Shen Bu Zhi Meng , 云深不知梦', 'released': 'Jul 05, 2025',
+                      'latest_ep': 26, 'first_ep': 1})
+        other = prepare({'site': 'donghuaworld', 'key': 'z', 'title': 'Kisah Lain', 'released': 'Jul 05, 2025',
+                         'latest_ep': 26, 'first_ep': 1})
+        none = unique_names([])
+        self.assertTrue(rule_h(pair_features(df, dw, none, none)))
+        self.assertFalse(rule_h(pair_features(df, {**dw, 'day': '2025-08-05'}, none, none)))
+        self.assertFalse(rule_h(pair_features(df, other, none, none)))
 
     def test_same_synopsis_overrides_a_stray_latest_episode(self):
         text = 'Saat kekuatan jahat menyebar dan ajaran sesat berkuasa, banyak orang hidup dalam kesengsaraan.'
