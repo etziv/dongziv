@@ -5,6 +5,8 @@ DAYS_RELABELLED = 7
 LONG_RUN = 20
 CUMULATIVE_FIRST = 10
 CUMULATIVE_SPAN = 4
+FAR_OFF_RATIO = 3
+FAR_OFF_YEARS = 2
 
 
 def episodes_agree(f: dict) -> bool:
@@ -51,6 +53,12 @@ def cumulative_page(f: dict) -> bool:
     return first >= CUMULATIVE_FIRST and last - first >= CUMULATIVE_SPAN
 
 
+def far_off_production(f: dict) -> bool:
+    la, lb = f['lat']
+    return bool(f['cjk'] in ('eq', 'base', 'contain') and f['ydiff'] is not None and f['ydiff'] >= FAR_OFF_YEARS
+                and la and lb and la >= FAR_OFF_RATIO * lb)
+
+
 def days_within(f: dict, limit: int) -> bool:
     return f['days'] is not None and f['days'] <= limit
 
@@ -82,7 +90,7 @@ def rule_h(f: dict) -> bool:
     one_sided = f['seas'] in ('one', 'one1')
     season_page = one_sided and continuous(f) and (title or cjk_eq or head or acr)
 
-    if (not f['kind'] and not (cjk_eq and date)) or f['motion']:
+    if (not f['kind'] and not (cjk_eq and date)) or f['motion'] or far_off_production(f):
         return False
     if f['seas'] == 'conflict' and not relabelled_season(f):
         return False

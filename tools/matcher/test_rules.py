@@ -12,10 +12,10 @@ from urllib.parse import urlparse
 from features import all_pairs, episode_span, pair_features, season_relation, unique_names
 from groups import build_groups, dw_numbering, entries
 import main
-from main import match, render
+from main import match, match_all, render
 from normalize import days_apart, episode_number, iso_day, latest_episode, overall_episode_number, prepare, toks
 from parse import devalue, series_list, series_page
-from rules import rule_h
+from rules import far_off_production, rule_h
 
 DATA = Path(__file__).parent / 'testdata'
 SITES = ('anichin', 'donghuafast', 'donghuaworld')
@@ -120,14 +120,24 @@ class Labels(unittest.TestCase):
             for site, it in g.items():
                 if 'anichin' in g and site != 'anichin':
                     cls.anichin_of[(site, it['key'])] = g['anichin']['key']
+        cls.later_of = {(site, part[site]): part['anichin'] for part in match_all(records)[1]
+                        for site in ('donghuafast', 'donghuaworld') if site in part}
         with (Path(__file__).parent / 'labels.tsv').open(encoding='utf-8', newline='') as f:
             cls.rows = list(csv.DictReader(f, delimiter='\t'))
 
     def test_no_different_pair_is_merged(self):
         merged = [(r['title'], r['anichin_title']) for r in self.rows if r['label'] == 'DIFF' and (
             ((r['site'], r['key']), ('anichin', r['anichin_key'])) in self.accepted
-            or self.anichin_of.get((r['site'], r['key'])) == r['anichin_key'])]
+            or self.anichin_of.get((r['site'], r['key'])) == r['anichin_key']
+            or self.later_of.get((r['site'], r['key'])) == r['anichin_key'])]
         self.assertEqual(merged, [])
+
+    def test_later_seasons_follow_their_anichin_title(self):
+        later = [r for r in self.rows if r['label'] == 'LATER']
+        missing = [(r['title'], r['anichin_title']) for r in later
+                   if self.later_of.get((r['site'], r['key'])) != r['anichin_key']]
+        self.assertEqual(missing, [])
+        self.assertTrue(all((r['site'], r['key']) not in self.anichin_of for r in later))
 
     def test_same_series_with_other_titles_are_grouped(self):
         same = [r for r in self.rows if r['label'] == 'SAME']
@@ -167,6 +177,17 @@ class Helpers(unittest.TestCase):
         released = prepare({'site': 'anichin', 'key': 'y', 'title': 'Y', 'released': 'May 31, 2025'})
         self.assertEqual(days_apart(added['day'], released['day']), 0)
 
+    def test_far_off_donghuaworld_entry_is_a_motion_comic(self):
+        dw = prepare({'site': 'donghuaworld', 'key': 'x', 'title': 'Spirit Controller', 'alt': '驭灵师',
+                      'released': 'Oct 02, 2023', 'latest_ep': 100, 'first_ep': 89})
+        an = prepare({'site': 'anichin', 'key': 'y', 'title': 'B.King', 'alt': '驭灵师, Tamers, Spirit Master',
+                      'released': 'Feb 26, 2026', 'latest_ep': 18, 'first_ep': 1})
+        none = unique_names([])
+        f = pair_features(dw, an, none, none)
+        self.assertTrue(far_off_production(f))
+        self.assertFalse(rule_h(f))
+        self.assertFalse(far_off_production(pair_features({**dw, 'latest_ep': 20}, an, none, none)))
+
     def test_same_synopsis_overrides_a_stray_latest_episode(self):
         text = 'Saat kekuatan jahat menyebar dan ajaran sesat berkuasa, banyak orang hidup dalam kesengsaraan.'
         df = prepare({'site': 'donghuafast', 'key': 'x', 'title': 'Wu Kong', 'synopsis': text, 'latest_ep': 389,
@@ -182,7 +203,7 @@ class Publishing(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.records = load_records()
-        cls.groups = match(cls.records)
+        cls.groups, cls.later = match_all(cls.records)
         logging.disable(logging.CRITICAL)
 
     @classmethod
@@ -198,9 +219,10 @@ class Publishing(unittest.TestCase):
             return code, json.loads(out.read_text(encoding='utf-8')) if out.exists() else None
 
     def test_unchanged_keeps_timestamp(self):
-        old = {'version': 1, 'generated': '2026-01-01T00:00:00Z', 'groups': self.groups}
+        old = {'version': 1, 'generated': '2026-01-01T00:00:00Z', 'groups': self.groups, 'later': self.later}
         code, doc = self.run_main(old, self.records)
         self.assertEqual((code, doc), (0, old))
+        self.assertTrue(self.later)
 
     def test_changed_gets_new_timestamp(self):
         old = {'version': 1, 'generated': '2026-01-01T00:00:00Z', 'groups': self.groups[1:]}

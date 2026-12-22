@@ -12,24 +12,32 @@ import net
 from crawl import crawl
 from features import all_pairs
 from groups import SITES, build_groups, entries
+from later import later_parts
 from normalize import prepare
 from rules import rule_h
 
 log = logging.getLogger('matcher')
 MIN_KEPT = 0.5
+LISTS = ('groups', 'later')
 DESCRIPTION = 'Daily matcher: crawl Anichin, DonghuaFast and DonghuaWorld, match titles with rule H, write matches.json.'
 
 
-def match(records: dict[str, list[dict]]) -> list[dict]:
+def match_all(records: dict[str, list[dict]]) -> tuple[list[dict], list[dict]]:
     items = {site: [prepare(r) for r in recs] for site, recs in records.items()}
     pairs = [(a, b, f) for a, b, f in all_pairs(items) if rule_h(f)]
-    return entries(build_groups(pairs))
+    groups = build_groups(pairs)
+    return entries(groups), later_parts(items, groups)
+
+
+def match(records: dict[str, list[dict]]) -> list[dict]:
+    return match_all(records)[0]
 
 
 def render(doc: dict) -> str:
-    head = json.dumps({k: v for k, v in doc.items() if k != 'groups'}, ensure_ascii=False, indent=2)[:-2]
-    rows = ',\n'.join('    ' + json.dumps(g, ensure_ascii=False) for g in doc['groups'])
-    return f'{head},\n  "groups": [\n{rows}\n  ]\n}}\n'
+    head = json.dumps({k: v for k, v in doc.items() if k not in LISTS}, ensure_ascii=False, indent=2)[:-2]
+    blocks = [f'  "{name}": [\n' + ',\n'.join('    ' + json.dumps(g, ensure_ascii=False) for g in doc[name]) + '\n  ]'
+              for name in LISTS if doc.get(name)]
+    return head + ',\n' + ',\n'.join(blocks) + '\n}\n'
 
 
 def read_previous(path: Path | None) -> dict | None:
@@ -72,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
                 json.dumps(sorted(recs, key=lambda r: r['key']), ensure_ascii=False, indent=1),
                 encoding='utf-8', newline='\n')
 
-    groups = match(records)
+    groups, later = match_all(records)
     log.info('crawl %.0fs, match %.1fs\n%s', crawled - start, time.monotonic() - crawled, summary(records, groups))
 
     previous = read_previous(args.previous)
@@ -83,13 +91,13 @@ def main(argv: list[str] | None = None) -> int:
         log.error('only %d groups against %d last run: refusing to publish', len(groups), len(previous['groups']))
         return 2
 
-    if previous and previous['groups'] == groups and previous.get('generated'):
+    if previous and previous['groups'] == groups and previous.get('later', []) == later and previous.get('generated'):
         generated = previous['generated']
     else:
         generated = datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open('w', encoding='utf-8', newline='\n') as f:
-        f.write(render({'version': 1, 'generated': generated, 'groups': groups}))
+        f.write(render({'version': 1, 'generated': generated, 'groups': groups, 'later': later}))
     log.info('wrote %s (%d groups) in %.0fs', args.out, len(groups), time.monotonic() - start)
     return 0
 
