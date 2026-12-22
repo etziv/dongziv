@@ -1,4 +1,4 @@
-package com.nontondrama
+package com.lk21
 
 import com.dongziv.common.AbyssExtractor
 import com.lagradost.cloudstream3.SubtitleFile
@@ -12,13 +12,13 @@ import org.json.JSONObject
 import java.net.URI
 
 /**
- * Server NontonDrama. Semua tombol player mengarah ke videonode.de/iframe3/<server>/<id>,
+ * Server LK21 (film dan NontonDrama). Semua tombol player mengarah ke videonode.de/iframe3/<server>/<id>,
  * yang hanya membungkus embed asli (didapat dari POST /api.php):
  *  - HYDRAX -> abyssplayer.com  (480p/720p/1080p, lewat [AbyssExtractor])
  *  - P2P    -> playcdn.de       (HLS dari GET /verify/<slug>)
  *  - CAST   -> Byse (mfw09.org)  wajib captcha di sisi host; diserahkan ke extractor bawaan.
  */
-object NontonDramaExtractors {
+object LK21Extractors {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
     private const val TIMEOUT = 15L

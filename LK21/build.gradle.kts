@@ -2,7 +2,7 @@
 version = 1
 
 cloudstream {
-    description = "Nonton drama Asia dan serial barat sub Indo dari NontonDrama (LK21)."
+    description = "Nonton film, drama Asia dan serial barat sub Indo dari LK21 (lk21official + NontonDrama)."
     authors = listOf("etziv")
 
     /**
@@ -14,10 +14,10 @@ cloudstream {
      **/
     status = 1
 
-    tvTypes = listOf("AsianDrama", "TvSeries")
+    tvTypes = listOf("Movie", "AsianDrama", "TvSeries")
 
     requiresResources = false
     language = "id"
 
-    iconUrl = "https://www.google.com/s2/favicons?domain=tv1.nontondrama.vip&sz=%size%"
+    iconUrl = "https://www.google.com/s2/favicons?domain=tv14.lk21official.cc&sz=%size%"
 }

@@ -3,7 +3,7 @@
 Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream):
 
 - **Dongziv**: donghua sub Indo dari Anichin, DonghuaFast dan DonghuaWorld dalam satu katalog.
-- **NontonDrama**: drama Asia dan serial barat sub Indo (LK21 / nontondrama).
+- **LK21**: film, drama Asia dan serial barat sub Indo (LK21: lk21official + nontondrama).
 
 ## Pasang di CloudStream
 
@@ -14,8 +14,8 @@ Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream
    https://raw.githubusercontent.com/etziv/zivstream/main/repo.json
    ```
 
-3. Buka repositori **ZivStream**, lalu instal **Dongziv** dan/atau **NontonDrama**.
-4. Di beranda, pilih provider-nya. Kalau tidak muncul, aktifkan filter **Anime** (Dongziv) atau **Asian Dramas** (NontonDrama) di pemilih provider.
+3. Buka repositori **ZivStream**, lalu instal **Dongziv** dan/atau **LK21**.
+4. Di beranda, pilih provider-nya. Kalau tidak muncul, aktifkan filter **Anime** (Dongziv) atau **Movies** / **Asian Dramas** (LK21) di pemilih provider.
 
 ## Dongziv
 
@@ -55,13 +55,19 @@ Edit [`domains.json`](domains.json) di branch `main`, misalnya `{ "anichin": "ht
 
 Server yang memang sudah mati di sisi host (StreamSB, Fembed, short.icu, turbovidhls, uploads.mobi) tidak akan menghasilkan link.
 
-## NontonDrama
+## LK21
 
-- Beranda: Terbaru, Drama Asia, Serial Barat, Drama Korea, Drama China, Populer, Rating Tertinggi. Pencarian lewat API pencarian situs.
-- Detail series lengkap dengan season/episode, pemeran, trailer.
+Dulu bernama plugin **NontonDrama** (sampai v3, hanya series). Kalau masih terpasang, hapus NontonDrama lalu instal LK21.
+
+- Film dari situs LK21 (`tvN.lk21official.cc`), series dari NontonDrama; satu katalog.
+- Beranda: Terbaru, Ongoing (drama Korea + China yang belum tamat), Korea, China, Jepang, Barat, Thailand, Animasi
+  (film dan series digabung per section).
+  Pencarian lewat API pencarian situs (film dan series).
+- Detail film/series lengkap dengan season/episode, pemeran, durasi, trailer.
 - Server: **P2P** (HLS dari playcdn.de) dan **HYDRAX** (Abyss, sampai 1080p, termasuk video Abyss format lama yang diambil per potongan 2 MB).
   **CAST** (Byse) dan halaman **Download** memakai captcha di sisi situs, jadi tidak diambil otomatis.
-- Domain otomatis: `domains.json`, halaman pengalih resmi LK21 (`/nontondrama`, berisi daftar domain), `dramamu.lk21.de`, dan mirror `tvN.nontondrama.vip` / `tvN.layanfilem.my`.
+- Domain otomatis: `domains.json`; film lewat `www.lk21.de` (redirect ke domain aktif) dan mirror `tvN.lk21official.cc`;
+  series lewat halaman pengalih resmi LK21 (`/nontondrama`, berisi daftar domain), `dramamu.lk21.de`, dan mirror `tvN.nontondrama.vip` / `tvN.layanfilem.my`.
 
 ## Build lokal
 

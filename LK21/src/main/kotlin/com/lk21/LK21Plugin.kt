@@ -1,11 +1,11 @@
-package com.nontondrama
+package com.lk21
 
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 
 @CloudstreamPlugin
-class NontonDramaPlugin : BasePlugin() {
+class LK21Plugin : BasePlugin() {
     override fun load() {
-        registerMainAPI(NontonDrama())
+        registerMainAPI(LK21())
     }
 }
