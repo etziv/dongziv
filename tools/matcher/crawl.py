@@ -1,4 +1,3 @@
-"""Crawls the three sites into records: {site, key, title, alt, synopsis, released, type, latest_ep, first_ep}."""
 import json
 import logging
 from pathlib import Path
@@ -16,7 +15,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def anichin_base() -> str:
-    """Anichin's current domain: domains.json in the checkout, else on GitHub, else the fallback."""
     sources = [lambda: (REPO_ROOT / 'domains.json').read_text(encoding='utf-8'),
                lambda: fetch(DOMAINS_URL, accept='application/json')]
     for read in sources:
@@ -31,7 +29,6 @@ def anichin_base() -> str:
 
 
 def crawl_theme_site(site: str, base: str) -> tuple[list[dict], list[str]]:
-    """Anichin / DonghuaWorld: /anime/list-mode/, then every series page."""
     listing = parse.series_list(fetch(f'{base}/anime/list-mode/', referer=base + '/', must_contain='soralist'),
                                 base + '/')
     if not listing:
@@ -60,7 +57,6 @@ def crawl_donghuafast() -> tuple[list[dict], list[str]]:
 
 
 def crawl(site: str) -> list[dict]:
-    """All records of one site; an unreachable site gives [] (logged), a few failed pages are skipped."""
     try:
         match site:
             case 'anichin':
@@ -71,7 +67,7 @@ def crawl(site: str) -> list[dict]:
                 records, failures = crawl_donghuafast()
             case _:
                 raise ValueError(site)
-    except Exception as e:  # one site down must not stop the others
+    except Exception as e:
         log.error('%s: site failed: %s', site, e)
         return []
     for msg in failures[:10]:

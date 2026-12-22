@@ -15,14 +15,6 @@ import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
 
-/**
- * Klien donghuafast.site (aplikasi SvelteKit, bukan WordPress). Semua data diambil dari
- * endpoint `__data.json` yang memakai format "devalue" SvelteKit:
- *  - `/__data.json`                      -> animes[] (seluruh katalog, ~70 judul)
- *  - `/donghua/<id>/__data.json`          -> anime { ..., episodes[] }
- *  - `/donghua/<id>/<epId>/__data.json`   -> episode { video_url, ... }
- * Setiap episode hanya punya satu video_url (iframe/Drive/player pembungkus/mp4).
- */
 object DonghuaFast {
     const val BASE = "https://donghuafast.site"
     const val LABEL = "DonghuaFast"
@@ -57,11 +49,10 @@ object DonghuaFast {
 
     // ---------------------------------------------------------- devalue
 
-    /** Ubah format "flattened devalue" SvelteKit menjadi Map/List/primitive biasa. */
     private fun devalue(data: JSONArray): Any? {
         val memo = HashMap<Int, Any?>()
         fun resolve(index: Int): Any? {
-            if (index < 0) return null // -1 undefined, -2 hole, -3 NaN, dll.
+            if (index < 0) return null
             memo[index]?.let { return it }
             return when (val v = data.opt(index)) {
                 is JSONArray -> {
@@ -89,7 +80,6 @@ object DonghuaFast {
         return resolve(0)
     }
 
-    /** Ambil `__data.json` sebuah route lalu kembalikan node data yang punya [key]. */
     private suspend fun data(path: String, key: String): Map<*, *>? {
         val url = BASE + path.trimEnd('/') + "/__data.json?x-sveltekit-invalidated=01"
         val json = JSONObject(app.get(url, headers = mapOf("User-Agent" to UA), referer = "$BASE/", timeout = TIMEOUT).text)
@@ -122,7 +112,6 @@ object DonghuaFast {
         )
     }
 
-    /** Sinopsis donghuafast diakhiri baris SEO ("Nonton <judul> ..."); buang. */
     private fun cleanSynopsis(text: String): String =
         text.split(Regex("""\n\s*\n\s*Nonton """)).first().trim()
 
@@ -132,7 +121,6 @@ object DonghuaFast {
     private var catalogCache: List<Title> = emptyList()
     private var catalogAt = 0L
 
-    /** Seluruh katalog (di-cache 30 menit). Kosong bila situs tidak bisa diakses. */
     suspend fun catalog(): List<Title> = catalogLock.withLock {
         if (catalogCache.isNotEmpty() && System.currentTimeMillis() - catalogAt < CATALOG_TTL_MS) return catalogCache
         val fresh = runCatching {
@@ -159,7 +147,6 @@ object DonghuaFast {
 
     // ---------------------------------------------------------- video
 
-    /** `episodeRef` = "<animeId>/<episodeId>". */
     suspend fun loadLinks(episodeRef: String, subs: (SubtitleFile) -> Unit, emit: (ExtractorLink) -> Unit) {
         val root = data("/donghua/$episodeRef", "episode") ?: return
         val raw = (root["episode"] as? Map<*, *>)?.str("video_url") ?: return
@@ -178,7 +165,6 @@ object DonghuaFast {
                 val id = Regex("""/d/([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1) ?: param("id") ?: return
                 video("Drive", "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t", emit)
             }
-            // Player pembungkus di GitHub Pages: ?id=<base64url JSON {"sources":[{file}],"s":sub}>
             host.endsWith("github.io") && param("id") != null -> {
                 val json = JSONObject(String(b64(param("id")!!)))
                 json.optJSONArray("sources")?.let { list ->
@@ -190,7 +176,6 @@ object DonghuaFast {
                 val list = JSONArray(param("sources")!!)
                 for (i in 0 until list.length()) list.optJSONObject(i)?.optString("src")?.let { video("Player", it, emit) }
             }
-            // player-embed(2).blogspot.com/?play=<key> -> API KV.
             host.contains("player-embed") && param("play") != null -> {
                 val json = JSONObject(
                     app.get("https://kv-clone.pages.dev/api/kv/streaming_6512/${param("play")}", timeout = TIMEOUT).text
@@ -201,14 +186,11 @@ object DonghuaFast {
                     for (i in 0 until sources.length()) sources.optJSONObject(i)?.optString("src")?.let { video("Player", it, emit) }
                 } else if (v.startsWith("http")) video("Player", v, emit)
             }
-            // player.deploy-html.sbs/player.html?player=<key> -> baris di Google Sheet CSV.
             host.contains("deploy-html") && param("player") != null -> sheetPlayer(param("player")!!, subs, emit)
-            // get.*.workers.dev/v/<id> -> <source src="..."> (yang relatif sudah mati).
             host.endsWith("workers.dev") -> {
                 val page = app.get(url, referer = "$BASE/", headers = mapOf("User-Agent" to UA), timeout = TIMEOUT).text
                 Regex("""<source[^>]+src=["'](https?://[^"']+)""").find(page)?.groupValues?.get(1)?.let { video("Player", it, emit) }
             }
-            // xhtml player: ?id=<base64 {"v":url}>
             param("id") != null && host.contains("xhtml") -> {
                 JSONObject(String(b64(param("id")!!))).optString("v").takeIf { it.startsWith("http") }?.let { video("Player", it, emit) }
             }
@@ -235,7 +217,6 @@ object DonghuaFast {
         }
     }
 
-    /** CSV sederhana (RFC 4180): field ber-kutip boleh berisi koma, newline, dan "" escape. */
     private fun parseCsv(text: String): List<List<String>> {
         val rows = ArrayList<List<String>>()
         var row = ArrayList<String>()
@@ -261,7 +242,7 @@ object DonghuaFast {
     }
 
     private suspend fun video(kind: String, url: String, emit: (ExtractorLink) -> Unit) {
-        if (!url.startsWith("http") || url.contains("vidmingo")) return // vidmingo sudah mati (404 semua)
+        if (!url.startsWith("http") || url.contains("vidmingo")) return
         val name = "$LABEL · $kind"
         val type = if (url.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
         emit(newExtractorLink(name, name, url, type) {

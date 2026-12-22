@@ -1,7 +1,3 @@
-"""Text normalisation: titles, Chinese titles, seasons, character names, release dates.
-
-Turns a crawled record (see crawl.py) into a prepared item carrying every derived field the pair features need.
-"""
 import datetime
 import html
 import re
@@ -82,7 +78,6 @@ ROMAN = {'ii': 2, 'iii': 3, 'iv': 4, 'v': 5, 'vi': 6, 'vii': 7}
 
 
 def sequel_number(title: str) -> set[int]:
-    """A bare sequel number ("Soul Land 2") or Roman numeral, used only when no season is named."""
     t = re.sub(r'[\(\[][^\)\]]*[\)\]]', '', html.unescape(title)).strip()
     m = SEQ.search(t)
     if m and not re.match(r'^\d', t):
@@ -128,7 +123,6 @@ def episode_number(label: str | None) -> int | None:
 
 
 def overall_episode_number(label: str | None) -> int | None:
-    """DonghuaWorld pages holding several seasons label "74 [205] (4K)": episode 74 of its season, 205 overall."""
     b = re.search(r'\[\s*(\d+)(?:\s*-\s*(\d+))?\s*\]', label or '')
     if b:
         return int(b.group(2) or b.group(1))
@@ -144,7 +138,7 @@ def clean_synopsis(s: str | None, title: str | None) -> str:
     return s.strip()
 
 
-# ---- character names (pinyin "Surname Given") found in a synopsis
+# ---- character names
 
 SYLLABLES = set("""a ai an ang ao ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu ca cai can cang cao
 ce cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chua chuai chuan chuang chui chun chuo ci cong cou
@@ -166,7 +160,6 @@ tang han feng deng cao peng zeng xiao tian dong pan yuan cai jiang yu du ye chen
 fan jin shi liao jia xia fu fang zou xiong bai meng qin qiu hou yin xue yan duan lei long tao mao hao gu gong shao wan qian
 dai mo kong xiang chang ling mu ji chu bu ning yun lan hua qing ning jun nie kang huo ouyang nangong shangguan situ murong
 dongfang zhuge huangfu ximen linghu yuwen beiming duanmu zhangsun gongsun xuanyuan tuoba baili""".split())
-# Valid pinyin strings that are ordinary English/Indonesian words.
 COMMON = set("""he she a an in on long man can ran die ten men hen sun fan run gun king me we be no so go do to hi den pan
 lie tie ban bin win tin pin sin chin shin dan ye yang di ke dia ada ini itu bagi lagi pula namun juga saat agar oleh untuk
 dengan tetapi bahwa sang dari pada kota benua dunia jiwa naga raja bela dua tiga kuno diri awan racun mutiara tuan nona ibu
@@ -176,7 +169,6 @@ perak besi batu giok mutiara naga harimau phoenix singa serigala rubah ular kura
 
 
 def is_pinyin(w: str) -> bool:
-    """w splits into one to three pinyin syllables."""
     w = w.lower()
     n = len(w)
 
@@ -238,7 +230,6 @@ def toks(t: str | None) -> list[str]:
 
 
 def title_strings(title: str, alt: str | None) -> list[str]:
-    """The title, the non-Chinese alternative titles, their bracketed parts and the titles without brackets."""
     t = html.unescape(title).strip()
     out = [t]
     parts = [t]
@@ -273,7 +264,6 @@ def initials(strings: list[str]) -> set[str]:
 
 
 def acronyms(title: str) -> set[str]:
-    """Acronyms written in a title (BTTH, HOK); an all-caps title only counts its vowel-less words."""
     t = html.unescape(title)
     caps = t.upper() == t
     return {w.lower() for w in re.findall(r'\b[A-Z]{3,5}\b', t) if not caps or not re.search(r'[AEIOU]', w)}
@@ -303,7 +293,6 @@ def tails(strings: list[str]) -> set[str]:
 # ---- a crawled record to a prepared item
 
 def prepare(rec: dict) -> dict:
-    """rec: {site, key, title, alt, synopsis, released, type, latest_ep, first_ep} (see crawl.py)."""
     title = html.unescape(rec['title'] or '').strip()
     alt = rec.get('alt')
     strings = title_strings(title, alt)

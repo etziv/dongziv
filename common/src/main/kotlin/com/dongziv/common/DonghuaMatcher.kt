@@ -1,37 +1,15 @@
 package com.dongziv.common
 
-/**
- * Port of "rule H" from tools/matcher (normalize.py, features.py, rules.py): decides whether two titles on
- * different sites (Anichin, DonghuaFast, DonghuaWorld) are the same show. Precision 1.000, recall 0.875 on
- * tools/matcher/testdata/ground_truth.json; the unit test checks every decision against the Python.
- *
- * Use: build an [Info] per title the way parse.py builds a record (synopsis through [cleanSynopsis], episode
- * numbers through [episodeNumber]), [prepare] each one, build a [NameIndex] with [nameIndex], then call [matches].
- *
- * Character names count as evidence only when unique within each site's catalog. On the device, with one title and
- * a handful of candidates from the other site, pass exactly those to [nameIndex]: a name then counts as unique when
- * it appears in at most one candidate (the unit test measures this approximation on the ground truth).
- *
- * Regexes avoid `\b \w \d \s` and embedded flags, whose meaning differs between Python, the JVM and Android's ICU:
- * Python's Unicode classes are spelled out below.
- */
 object DonghuaMatcher {
     data class Info(
-        /** "anichin", "donghuafast" or "donghuaworld". */
         val site: String,
         val title: String,
-        /** span.alter text (may hold Chinese and comma-separated titles). */
         val alt: String? = null,
-        /** Synopsis already passed through [cleanSynopsis] (DonghuaFast: the text before "\n\nNonton "). */
         val synopsis: String? = null,
-        /** The site's type label, e.g. "Donghua", "Movie", "Special". */
         val type: String? = null,
-        /** As shown on the site, e.g. "Sep 25, 2023" or "2023"; DonghuaFast has none. */
         val releaseDate: String? = null,
-        /** Highest and lowest episode number of the episode list. */
         val latestEpisode: Int? = null,
         val firstEpisode: Int? = null,
-        /** The same by [overallEpisodeNumber], only for a list with bracketed overall numbers ("74 [205] (4K)"). */
         val overallLatestEpisode: Int? = null,
         val overallFirstEpisode: Int? = null,
     )
@@ -58,7 +36,6 @@ object DonghuaMatcher {
         internal val site get() = info.site
         internal val full: Set<String> = variants.mapTo(HashSet()) { it.joinToString(" ") }
 
-        /** The index keys of features.candidates(): a pair is a candidate when it shares one. */
         internal val keys: Set<String> = buildSet {
             for (v in variants) for (w in v) if (w.length >= 3) add("w:$w")
             for (c in cjkBase) add("c:" + c.take(2))
@@ -68,7 +45,6 @@ object DonghuaMatcher {
         }
     }
 
-    /** How many titles of each site name each character. */
     class NameIndex internal constructor(private val counts: Map<String, Map<String, Int>>) {
         internal fun count(site: String, name: String): Int = counts[site]?.get(name) ?: 0
     }
@@ -82,7 +58,6 @@ object DonghuaMatcher {
         return NameIndex(counts)
     }
 
-    /** True when [a] and [b] (titles of two different sites) are the same show. */
     fun matches(a: Prepared, b: Prepared, names: NameIndex): Boolean {
         val (x, y) = oriented(a, b) ?: return false
         if (!isCandidate(x, y)) return false
@@ -120,7 +95,6 @@ object DonghuaMatcher {
         )
     }
 
-    /** normalize.clean_synopsis: drops a leading copy of the title and a leading "[...]". */
     fun cleanSynopsis(synopsis: String?, title: String?): String {
         var s = synopsis ?: ""
         val t = pyStrip(title ?: "")
@@ -128,28 +102,21 @@ object DonghuaMatcher {
         return pyStrip(LEADING_TAG.replaceFirst(s, ""))
     }
 
-    /** normalize.episode_number: "13-25" -> 25, "172 (4K)" -> 172, "Part 2" -> 2. */
     fun episodeNumber(label: String?): Int? {
         val m = EPISODE.find(label ?: "") ?: return null
         return pyInt((m.groups[2] ?: m.groups[1]!!).value)
     }
 
-    /** normalize.overall_episode_number: "74 [205] (4K)" -> 205, "15-16 [31-32]" -> 32, else [episodeNumber]. */
     fun overallEpisodeNumber(label: String?): Int? {
         val m = BRACKETED.find(label ?: "") ?: return episodeNumber(label)
         return pyInt((m.groups[2] ?: m.groups[1]!!).value)
     }
 
-    /** features.readings: (latest, first) as labelled and, when the list has bracketed numbers, by those. */
     private fun readings(info: Info): List<Pair<Int?, Int?>> = listOfNotNull(
         info.latestEpisode to info.firstEpisode,
         info.overallLatestEpisode?.let { it to info.overallFirstEpisode },
     )
 
-    /**
-     * features.episode_span: each side's (latest, first) in the numbering whose latest is closest to the other side's;
-     * the labelled numbering wins ties.
-     */
     fun episodeSpan(a: Info, b: Info): Pair<Pair<Int?, Int?>, Pair<Int?, Int?>> {
         val pairs = readings(a).flatMap { ra -> readings(b).map { rb -> ra to rb } }
         return pairs.minBy { (ra, rb) ->
@@ -169,7 +136,6 @@ object DonghuaMatcher {
         val seasonsA: List<Int>, val seasonsB: List<Int>,
     )
 
-    /** Sides in the orientation of features.PAIRS (the a side first), or null for an unsupported pair. */
     internal fun oriented(a: Prepared, b: Prepared): Pair<Prepared, Prepared>? {
         val ra = SITE_ORDER.indexOf(a.site)
         val rb = SITE_ORDER.indexOf(b.site)
@@ -266,7 +232,6 @@ object DonghuaMatcher {
         return la != 0 && lb != 0 && minOf(la, lb) >= 10 && maxOf(la, lb).toDouble() / minOf(la, lb) >= 2.5
     }
 
-    /** The side that names a season numbers its episodes cumulatively, so it continues the other side. */
     private fun continuous(f: Features): Boolean {
         val first: Int?
         val last: Int?
@@ -318,7 +283,6 @@ object DonghuaMatcher {
         return best
     }
 
-    /** difflib.SequenceMatcher(None, a, b).ratio(), autojunk included. */
     internal fun sequenceRatio(a: String, b: String): Double {
         val total = a.length + b.length
         if (total == 0) return 1.0
@@ -369,7 +333,6 @@ object DonghuaMatcher {
     private const val FILM = "film"
     private val SITE_ORDER = listOf("donghuafast", "donghuaworld", "anichin")
 
-    /** Python's Unicode \s, \w and \d, which differ from the JVM's ASCII and ICU's classes. */
     private const val SP = """\t\n\u000B\f\r\u001C-\u001F \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000"""
     private const val S = "[$SP]"
     private const val W = """[\p{L}\p{N}_]"""
@@ -386,7 +349,6 @@ object DonghuaMatcher {
     private fun pyStrip(s: String) = s.trim { it in PY_SPACE }
     private fun pySplit(s: String) = s.split(*PY_SPACE.toCharArray()).filter { it.isNotEmpty() }
 
-    /** int() of a digit run; a run too long for an Int (never seen in titles) becomes Int.MAX_VALUE. */
     private fun pyInt(s: String) = s.toIntOrNull() ?: Int.MAX_VALUE
 
     private val CJK = Regex("[$HAN]+(?:[$SP·：:！!，,、\\-–—0-9IVXⅠ-Ⅻ]*[$HAN]+)*[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]*")
@@ -468,7 +430,6 @@ object DonghuaMatcher {
     private val ROMAN_SEQ = Regex("$WB(II|III|IV|V|VI|VII)$WE")
     private val ROMAN = mapOf("ii" to 2, "iii" to 3, "iv" to 4, "v" to 5, "vi" to 6, "vii" to 7)
 
-    /** A bare sequel number ("Soul Land 2") or Roman numeral, used only when no season is named. */
     private fun sequelNumber(title: String): Set<Int> {
         val t = pyStrip(BRACKETS.replace(unescape(title), ""))
         val m = SEQ.find(t)
@@ -484,7 +445,6 @@ object DonghuaMatcher {
     private val MONTHS_FULL = listOf("january", "february", "march", "april", "may", "june", "july", "august",
         "september", "october", "november", "december")
 
-    /** datetime.strptime(s, "%b %d, %Y") (then "%B %d, %Y"): its regex, a full match, a valid calendar date. */
     private val DATE_FORMATS = listOf(MONTHS_ABBR, MONTHS_FULL).map { months ->
         months to Regex(
             "^(${months.joinToString("|")})$S+(3[01]|[12]$D|0[1-9]|[1-9]| [1-9]),$S+($D$D$D$D)",
@@ -528,7 +488,7 @@ object DonghuaMatcher {
     private val BRACKETED = Regex("""\[$S*($D+)(?:$S*-$S*($D+))?$S*]""")
     private val LEADING_TAG = Regex("^\\[[^\\]]*\\]$S*")
 
-    // ---- character names (pinyin "Surname Given") found in a synopsis
+    // ---- character names
 
     private val SYLLABLES = """a ai an ang ao ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu ca cai can
 cang cao ce cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chua chuai chuan chuang chui chun chuo ci
@@ -551,7 +511,6 @@ zhong tan fan jin shi liao jia xia fu fang zou xiong bai meng qin qiu hou yin xu
 wan qian dai mo kong xiang chang ling mu ji chu bu ning yun lan hua qing ning jun nie kang huo ouyang nangong shangguan situ
 murong dongfang zhuge huangfu ximen linghu yuwen beiming duanmu zhangsun gongsun xuanyuan tuoba baili""".let(::pySplit).toSet()
 
-    /** Valid pinyin strings that are ordinary English/Indonesian words. */
     private val COMMON = """he she a an in on long man can ran die ten men hen sun fan run gun king me we be no so go do to
 hi den pan lie tie ban bin win tin pin sin chin shin dan ye yang di ke dia ada ini itu bagi lagi pula namun juga saat agar
 oleh untuk dengan tetapi bahwa sang dari pada kota benua dunia jiwa naga raja bela dua tiga kuno diri awan racun mutiara
@@ -560,7 +519,6 @@ pulau desa kerajaan kekaisaran surga neraka bumi bulan bintang matahari pedang t
 salju emas perak besi batu giok mutiara naga harimau phoenix singa serigala rubah ular kura burung mulia agung
 suci""".let(::pySplit).toSet()
 
-    /** [word] splits into one to three pinyin syllables. */
     private fun isPinyin(word: String): Boolean {
         val w = word.lowercase()
         fun rec(i: Int, k: Int): Boolean {
@@ -638,7 +596,6 @@ suci""".let(::pySplit).toSet()
     private val HAN_CHAR = Regex("[\\u3400-\\u9fff]")
     private val LATIN3 = Regex("[A-Za-z]{3}")
 
-    /** The title, the non-Chinese alternative titles, their bracketed parts and the titles without brackets. */
     private fun titleStrings(title: String, alt: String?): List<String> {
         val t = pyStrip(unescape(title))
         val out = mutableListOf(t)
@@ -678,7 +635,6 @@ suci""".let(::pySplit).toSet()
     private val CAPS_WORD = Regex("$WB[A-Z]{3,5}$WE")
     private val VOWEL = Regex("[AEIOU]")
 
-    /** Acronyms written in a title (BTTH, HOK); an all-caps title only counts its vowel-less words. */
     private fun acronyms(title: String): Set<String> {
         val t = unescape(title)
         val caps = t.uppercase() == t
@@ -714,7 +670,6 @@ suci""".let(::pySplit).toSet()
 
     private val CHARREF = Regex("&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\\t\\n\\f <&#;]{1,32};?)")
 
-    /** The Latin-1 names, U+00A0..U+00FF in order: HTML5 also accepts them without the semicolon. */
     private val LATIN1 = """nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn
 sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring
 AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash
@@ -728,7 +683,6 @@ yuml""".let(::pySplit)
         put("REG", "®")
     }
 
-    /** Named references with a semicolon: the legacy ones and the common punctuation (Python knows all 2231). */
     private val NAMED: Map<String, String> = buildMap {
         for ((n, v) in LEGACY) put("$n;", v)
         val extra = listOf("apos" to "'", "hellip" to "…", "ndash" to "–", "mdash" to "—",
@@ -737,7 +691,6 @@ yuml""".let(::pySplit)
         for ((n, v) in extra) put("$n;", v)
     }
 
-    /** html._invalid_charrefs for 0x80..0x9F (Windows-1252). */
     private const val CP1252 = "€\u0081‚ƒ„…†‡ˆ‰Š‹Œ" +
         "\u008DŽ\u008F\u0090‘’“”•–—˜™š›œ\u009D" +
         "žŸ"

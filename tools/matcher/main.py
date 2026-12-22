@@ -1,9 +1,3 @@
-"""Daily matcher: crawl Anichin, DonghuaFast and DonghuaWorld, match titles with rule H, write matches.json.
-
-    python tools/matcher/main.py --out out/matches.json [--previous data/matches.json] [--save-records DIR]
-
-Exits non-zero, writing nothing, when no group was found or fewer than half of the previous run's groups remain.
-"""
 import argparse
 import collections
 import concurrent.futures
@@ -22,17 +16,16 @@ from rules import rule_h
 
 log = logging.getLogger('matcher')
 MIN_KEPT = 0.5
+DESCRIPTION = 'Daily matcher: crawl Anichin, DonghuaFast and DonghuaWorld, match titles with rule H, write matches.json.'
 
 
 def match(records: dict[str, list[dict]]) -> list[dict]:
-    """Records per site to sorted matches.json group entries."""
     items = {site: [prepare(r) for r in recs] for site, recs in records.items()}
     pairs = [(a, b, f) for a, b, f in all_pairs(items) if rule_h(f)]
     return entries(build_groups(pairs))
 
 
 def render(doc: dict) -> str:
-    """One group per line, so a daily diff touches only the groups that changed."""
     head = json.dumps({k: v for k, v in doc.items() if k != 'groups'}, ensure_ascii=False, indent=2)[:-2]
     rows = ',\n'.join('    ' + json.dumps(g, ensure_ascii=False) for g in doc['groups'])
     return f'{head},\n  "groups": [\n{rows}\n  ]\n}}\n'
@@ -58,7 +51,7 @@ def summary(records: dict[str, list[dict]], groups: list[dict]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=DESCRIPTION)
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--previous', type=Path, help='the last published matches.json (guard and timestamp)')
     ap.add_argument('--save-records', type=Path, help='also save the crawled records as catalog_<site>.json')
@@ -88,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if previous and previous['groups'] == groups and previous.get('generated'):
-        generated = previous['generated']  # unchanged content keeps its timestamp, so there is nothing to commit
+        generated = previous['generated']
     else:
         generated = datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
     args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -1,7 +1,3 @@
-"""Rule H against the hand-labelled ground truth, plus the parsers and the output shape.
-
-    cd tools/matcher && python -m unittest -v test_rules
-"""
 import itertools
 import json
 import logging
@@ -84,7 +80,7 @@ class GroundTruth(unittest.TestCase):
     def test_tricky_titles(self):
         groups = match(self.records)
         by_an = {g['anichin']: g for g in groups if 'anichin' in g}
-        btth = by_an['/oyen-pertempuran-akhir-sekte-misty-cloud/']  # Anichin "BTTH SEASON 5", odd slug
+        btth = by_an['/oyen-pertempuran-akhir-sekte-misty-cloud/']
         self.assertEqual((btth.get('donghuafast'), btth.get('donghuaworld'), btth.get('dwNumbering')),
                          ('d3eb3e93-e76f-4611-93ab-3aaed63ad4fe', '/anime/battle-through-the-heavens-season-5/', 'same'))
         soul_land_2 = by_an['/soul-land-2-the-unrivaled-tang-sect/']
@@ -93,8 +89,6 @@ class GroundTruth(unittest.TestCase):
 
 
 class Publishing(unittest.TestCase):
-    """main(): unchanged groups keep the old timestamp; a big drop or no group publishes nothing."""
-
     @classmethod
     def setUpClass(cls):
         cls.records = load_records()
@@ -144,19 +138,18 @@ class Numbering(unittest.TestCase):
 
     def test_within_tolerance(self):
         self.assertEqual(dw_numbering(self.group(172, 170)), 'same')
-        self.assertEqual(dw_numbering(self.group(8, 5)), 'same')         # max(3, 25%) = 3
-        self.assertEqual(dw_numbering(self.group(100, 76)), 'same')      # 25% of 100
+        self.assertEqual(dw_numbering(self.group(8, 5)), 'same')
+        self.assertEqual(dw_numbering(self.group(100, 76)), 'same')
         self.assertEqual(dw_numbering(self.group(100, 74)), 'differs')
         self.assertEqual(dw_numbering(self.group(404, 645, 'donghuafast')), 'differs')
         self.assertEqual(dw_numbering(self.group(12, None)), 'differs')
 
     def test_bracketed_overall_numbers(self):
-        # Real DonghuaWorld pages holding several seasons (2026-12-22): the reading closest to the main source wins.
         def dw(latest, first, overall_latest, overall_first):
             return {'latest_ep': latest, 'first_ep': first, 'overall_latest_ep': overall_latest,
                     'overall_first_ep': overall_first}
-        mortal = dw(74, 1, 205, 4)                  # "1 [125]".."46 [END]", "47 [177]".."74 [205]"
-        lord = dw(13, 1, 16, 1)                     # 1..13, then "1 [14]".."3 [16]"
+        mortal = dw(74, 1, 205, 4)
+        lord = dw(13, 1, 16, 1)
         self.assertEqual(dw_numbering({'anichin': {'latest_ep': 205}, 'donghuaworld': mortal}), 'same')
         self.assertEqual(dw_numbering({'anichin': {'latest_ep': 13}, 'donghuaworld': lord}), 'same')
         self.assertEqual(episode_span({'latest_ep': 205, 'first_ep': 1}, mortal), ((205, 1), (205, 4)))

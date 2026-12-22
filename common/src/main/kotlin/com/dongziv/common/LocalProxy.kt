@@ -17,28 +17,16 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/**
- * Server HTTP kecil di 127.0.0.1 untuk dua keperluan:
- *  - Video: meneruskan request (termasuk Range) ke CDN lalu mendekripsi AES-CTR bagian
- *    file yang terenkripsi. Dipakai Abyss (64 KB pertama terenkripsi) dan Mega (seluruh file).
- *  - Gambar: thumbnail episode dimuat CloudStream tanpa header, padahal gambar Anichin wajib
- *    Referer; proxy menambahkannya. Hanya host yang diizinkan [imageReferer] yang dilayani.
- */
 object LocalProxy {
     data class Source(
         val url: String,
         val size: Long,
         val key: ByteArray,
         val iv: ByteArray,
-        /** Byte [0, encryptedLength) terenkripsi; sisanya plaintext. */
         val encryptedLength: Long,
         val headers: Map<String, String>,
     )
 
-    /**
-     * File yang dilayani CDN per potongan berukuran tetap (Abyss format lama): potongan ke-i
-     * ada di [urls](i) (beberapa host cadangan), isinya plaintext.
-     */
     class Chunked(
         val size: Long,
         val chunkSize: Long,
@@ -67,17 +55,12 @@ object LocalProxy {
         return socket.localPort
     }
 
-    /**
-     * Referer untuk host gambar yang boleh diproxy, atau null bila host tidak diizinkan.
-     * Diisi oleh provider; tanpa ini proxy gambar menolak semua request.
-     */
     @Volatile
     var imageReferer: (host: String) -> String? = { null }
 
     private const val BROWSER_UA =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
-    /** URL lokal untuk gambar [target]; dipakai di field poster yang tidak mendukung header. */
     fun imageUrl(target: String): String {
         val token = Base64.encodeToString(target.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         return "http://127.0.0.1:${port()}/img/$token"
@@ -181,7 +164,6 @@ object LocalProxy {
             val from = maxOf(start, chunkStart) - chunkStart
             val to = minOf(end, chunkStart + source.chunkSize - 1) - chunkStart
             var done = false
-            // Host cadangan dicoba bila satu host gagal sebelum mengirim data.
             for (url in source.urls(index)) {
                 val request = Request.Builder().url(url).apply {
                     source.headers.forEach { (k, v) -> header(k, v) }
@@ -206,7 +188,7 @@ object LocalProxy {
                     break
                 }
             }
-            if (!done) return // koneksi diputus; player mencoba ulang dari offset terakhir
+            if (!done) return
             index++
         }
     }
@@ -251,7 +233,6 @@ object LocalProxy {
         }
     }
 
-    /** Cipher AES-CTR yang sudah diposisikan pada byte [offset]. */
     private fun cipherAt(source: Source, offset: Long): Cipher {
         val block = offset / 16
         val counter = BigInteger(1, source.iv).add(BigInteger.valueOf(block))

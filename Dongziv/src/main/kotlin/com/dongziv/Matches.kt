@@ -6,10 +6,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
-/**
- * Cross-site title groups computed daily on GitHub (contract: .brain/contracts/matches.md).
- * Paths are series page paths ("/slug/"); DonghuaFast entries are anime UUIDs.
- */
 object Matches {
     private const val URL = "https://raw.githubusercontent.com/etziv/zivstream/data/matches.json"
     private const val TTL_MS = 6 * 60 * 60 * 1000L
@@ -38,7 +34,6 @@ object Matches {
 
     fun normalize(path: String): String = "/" + path.trim().trim('/') + "/"
 
-    /** Never throws: a missing or broken file gives an empty index (on-device matching only). */
     suspend fun index(): Index = lock.withLock {
         if (System.currentTimeMillis() - loadedAt < TTL_MS) return cache
         runCatching {

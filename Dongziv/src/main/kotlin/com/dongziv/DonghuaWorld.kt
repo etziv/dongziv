@@ -17,10 +17,6 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-/**
- * donghuaworld.com: WordPress "animestream" like Anichin, but English labels, absolute links, and episode
- * servers as `div.server-item a[data-hash]` (base64 iframe) instead of `select.mirror`.
- */
 object DonghuaWorld {
     const val BASE = "https://donghuaworld.com"
     const val LABEL = "DonghuaWorld"
@@ -31,10 +27,6 @@ object DonghuaWorld {
         val isAi get() = type?.contains("ai", ignoreCase = true) == true
     }
 
-    /**
-     * [number] is the number as labelled ("74 [205] (4K)" -> 74); [absolute] the bracketed overall number (205) that
-     * season pages add to some episodes; [date] the air date.
-     */
     data class Episode(val number: Int?, val path: String, val label: String, val absolute: Int? = null, val date: Long? = null)
 
     data class Series(
@@ -74,7 +66,6 @@ object DonghuaWorld {
     private var catalogCache: List<Pair<String, String>> = emptyList()
     private var catalogAt = 0L
 
-    /** (title, path) of every series from /anime/list-mode/ (one request, cached 1 h). */
     suspend fun catalog(): List<Pair<String, String>> = catalogLock.withLock {
         if (catalogCache.isNotEmpty() && System.currentTimeMillis() - catalogAt < 60 * 60 * 1000L) return catalogCache
         val fresh = runCatching {
@@ -88,7 +79,6 @@ object DonghuaWorld {
         catalogCache
     }
 
-    /** Series cards of the update-ordered listing (30 per page); [type] is the site's filter value, e.g. "ai donghua". */
     suspend fun listing(page: Int, type: String? = null): List<Card> {
         val filter = type?.let { "&type=" + URLEncoder.encode(it, "UTF-8") }.orEmpty()
         return page("$BASE/anime/?order=update$filter&page=$page").select("div.listupd article.bs").mapNotNull { it.toCard() }
@@ -97,10 +87,8 @@ object DonghuaWorld {
     suspend fun search(query: String): List<Card> =
         page("$BASE/?s=${URLEncoder.encode(query, "UTF-8")}").select("div.listupd article.bs").mapNotNull { it.toCard() }
 
-    /** "172 (4K)" -> 172, "Part 3" -> 3, "13-25" -> 13; "Movie (4K)" -> null. */
     private fun number(label: String): Int? = Regex("""\d+""").find(label)?.value?.toIntOrNull()
 
-    /** "74 [205] (4K)" -> 205; "46 (4K) [END]" -> null. */
     private fun absolute(label: String): Int? = Regex("""\[(\d+)]""").find(label)?.groupValues?.get(1)?.toIntOrNull()
 
     private val dateFormat = SimpleDateFormat("MMMM d, yyyy", Locale.ENGLISH)
@@ -134,7 +122,6 @@ object DonghuaWorld {
         )
     }
 
-    /** All servers of one episode page, extracted in parallel. */
     suspend fun loadLinks(episodePath: String, subs: (SubtitleFile) -> Unit, emit: (ExtractorLink) -> Unit) {
         val doc = page(urlOf(episodePath))
         val servers = doc.select("div.server-item a[data-hash]").mapNotNull { a ->

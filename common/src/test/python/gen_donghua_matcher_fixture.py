@@ -1,16 +1,3 @@
-"""Writes the DonghuaMatcher (Kotlin port of rule H) test fixture from the Python matcher in tools/matcher.
-
-    python common/src/test/python/gen_donghua_matcher_fixture.py
-
-Output (tab-separated, one record per line, '\\N' = None, backslash escapes \\t \\n \\r \\\\) under
-common/src/test/resources/donghua-matcher/:
-  records.tsv   every catalog record of testdata/ (site key title alt synopsis released type latest_ep first_ep)
-  prepared.tsv  normalize.prepare() of every record, canonical text form ('full' is left out: it is the
-                variants joined)
-  pairs.tsv     every labelled pair of ground_truth.json: label, candidate, evidence, rule H, pipeline decision,
-                pair features (canonical text) and ts (repr)
-  accepted.tsv  every pair the Python pipeline accepts over the whole catalogs
-"""
 import json
 import sys
 from pathlib import Path
@@ -53,7 +40,6 @@ def opt(v) -> str:
 
 
 def feature_text(f: dict) -> str:
-    """Every pair feature except ts (compared as a float)."""
     b = lambda x: '1' if x else '0'  # noqa: E731
     la, lb = f['lat']
     fa, fb = f['first']

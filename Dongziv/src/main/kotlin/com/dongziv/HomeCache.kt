@@ -11,10 +11,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * First page of every home section, saved on the phone. Opening the app shows the saved list at once; a list older
- * than [FRESH_MS] is refreshed in the background for the next opening (stale-while-revalidate).
- */
 object HomeCache {
     private const val FOLDER = "DONGZIV_HOME"
     private const val FRESH_MS = 15 * 60 * 1000L
@@ -32,7 +28,6 @@ object HomeCache {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val refreshing = ConcurrentHashMap.newKeySet<String>()
 
-    /** Saved items, or null when there is nothing younger than a day; [onStale] runs in the background when old. */
     fun get(section: String, onStale: suspend () -> Unit): List<Item>? {
         val raw = runCatching { getKey<String>(FOLDER, section) }.getOrNull() ?: return null
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null

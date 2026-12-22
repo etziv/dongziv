@@ -1,4 +1,3 @@
-"""Polite HTTP: desktop Chrome UA, 25 s timeout, 2 retries with backoff, at most 6 requests in flight per site."""
 import concurrent.futures
 import http.client
 import time
@@ -17,12 +16,11 @@ class FetchError(Exception):
 
 
 class Blocked(FetchError):
-    """A network web filter (FortiGuard and the like) answered instead of the site."""
+    pass
 
 
 def fetch(url: str, referer: str | None = None, accept: str = 'text/html,application/xhtml+xml,*/*;q=0.8',
           must_contain: str | None = None) -> str:
-    """GET url as text. Retries network errors, 429/5xx and pages missing `must_contain`; raises FetchError."""
     headers = {'User-Agent': UA, 'Accept': accept, 'Accept-Language': 'en-US,en;q=0.9,id;q=0.8'}
     if referer:
         headers['Referer'] = referer
@@ -54,7 +52,6 @@ def fetch(url: str, referer: str | None = None, accept: str = 'text/html,applica
 
 
 def fetch_all[J, T](jobs: Iterable[J], fn: Callable[[J], T]) -> tuple[list[T], list[str]]:
-    """Runs fn over jobs with CONCURRENCY workers; returns (results in job order, failure messages)."""
     results: list[T] = []
     failures: list[str] = []
     with concurrent.futures.ThreadPoolExecutor(CONCURRENCY) as ex:
@@ -63,6 +60,6 @@ def fetch_all[J, T](jobs: Iterable[J], fn: Callable[[J], T]) -> tuple[list[T], l
                 results.append(fut.result())
             except FetchError as e:
                 failures.append(str(e))
-            except Exception as e:  # a parser bug on one page must not sink the whole site
+            except Exception as e:
                 failures.append(f'{type(e).__name__}: {e}')
     return results, failures

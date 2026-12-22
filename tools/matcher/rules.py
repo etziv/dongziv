@@ -1,8 +1,4 @@
-"""Rule H: decides whether two titles on different sites are the same show (precision 1.00 on the ground truth)."""
-
-
 def episodes_agree(f: dict) -> bool:
-    """Latest episodes agree: both >= 5 and within 2."""
     la, lb = f['lat']
     return bool(la and lb and la >= 5 and lb >= 5 and abs(la - lb) <= 2)
 
@@ -18,7 +14,6 @@ def episodes_contradict(f: dict) -> bool:
 
 
 def continuous(f: dict) -> bool:
-    """The side that names a season numbers its episodes cumulatively, so it continues the other side."""
     sa, sb = f['seasons']
     fa, fb = f['first']
     la, lb = f['lat']
@@ -29,7 +24,7 @@ def continuous(f: dict) -> bool:
         first, last, other, sequel = fb, lb, la, qb
     else:
         return False
-    if sequel:  # a sequel number ("Soul Land 2") is a different show, never a continuation
+    if sequel:
         return False
     return bool(first and first > 1 and last and other and (abs(last - other) <= 2 or last <= other))
 
@@ -47,7 +42,6 @@ def rule_h(f: dict) -> bool:
     year0 = f['ydiff'] == 0
     agree = episodes_agree(f)
 
-    # hard blocks
     if not f['kind'] or f['motion'] or f['seas'] == 'conflict':
         return False
     if f['seas'] in ('one', 'one1') and not (continuous(f) and (title or cjk_eq or head or acr)):
@@ -57,7 +51,6 @@ def rule_h(f: dict) -> bool:
     if episodes_contradict(f) and not (cjk_eq and (year0 or date)):
         return False
 
-    # evidence
     if cjk_eq and (title_mid or cjk_near or agree or name or year0 or date):
         return True
     if title and (episodes_close(f) or name or year0 or date or cjk_eq or cjk_near or f['seas'] == 'eq' or f['film']):

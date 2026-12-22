@@ -1,17 +1,9 @@
-// Use an integer for version numbers
 version = 4
 
 cloudstream {
     description = "Nonton donghua sub Indo dari beberapa sumber dalam satu katalog: judul yang sama digabung, episode saling melengkapi, server terbaik diutamakan."
     authors = listOf("etziv")
 
-    /**
-     * Status int as one of the following:
-     * 0: Down
-     * 1: Ok
-     * 2: Slow
-     * 3: Beta-only
-     **/
     status = 1
 
     tvTypes = listOf("Anime", "AnimeMovie", "OVA")

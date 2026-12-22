@@ -42,11 +42,6 @@ import kotlin.coroutines.resumeWithException
 private typealias Emit = (ExtractorLink) -> Unit
 private typealias Subs = (SubtitleFile) -> Unit
 
-/**
- * Extractor untuk semua server yang muncul di dropdown episode Anichin.
- * Setiap fungsi melempar exception / tidak memanggil callback bila server mati;
- * pemanggil membungkusnya dengan timeout sehingga server lain tetap jalan.
- */
 object AnichinExtractors {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
@@ -120,16 +115,10 @@ object AnichinExtractors {
     private val fileRegex = Regex("""(?:file|src)\s*:\s*["']([^"']+?\.(?:m3u8|mp4|txt)[^"']*)["']""")
     private val anyMediaRegex = Regex("""https?://[^"'\s<>\\]+?\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?""")
 
-    /**
-     * Platform JWPlayer dengan script packed: VidHide, StreamWish, Earnvids, StreamHide,
-     * Filelions, StreamRuby, Acefile, StreamHG, dll. Bila tidak dikenali, diserahkan ke
-     * extractor bawaan CloudStream.
-     */
     private suspend fun generic(label: String, url: String, referer: String, subs: Subs, emit: Emit) {
         if (!sniff(label, url, referer, emit)) loadExtractor(url, referer, subs) { emit(it) }
     }
 
-    /** Cari link video di halaman embed (termasuk script packed). True bila ketemu. */
     private suspend fun sniff(label: String, url: String, referer: String, emit: Emit, timeout: Long = TIMEOUT): Boolean {
         val res = runCatching { app.get(url, referer = referer, headers = mapOf("User-Agent" to UA), timeout = timeout) }
             .getOrNull()
@@ -156,10 +145,6 @@ object AnichinExtractors {
 
     // ------------------------------------------------------------- StreamHG
 
-    /**
-     * hgcloud.to/hglink.to hanya berisi script yang mengarahkan ke salah satu mirror acak
-     * (dibaca dari main.js mereka, Des 2026). Mirror dicoba berurutan sampai ada yang jalan.
-     */
     private val streamHgMirrors = listOf("vibuxer.com", "hanerix.com", "audinifer.com")
 
     private suspend fun streamhg(label: String, url: String, referer: String, subs: Subs, emit: Emit) {
@@ -175,11 +160,9 @@ object AnichinExtractors {
 
     // ---------------------------------------------------------------- OK.ru
 
-    /** One source name per family, so a single CloudStream source priority applies to all of them. */
     const val OKRU = "OK.ru"
     const val RUMBLE = "Rumble"
 
-    /** Site labels vary ("Okru", "OK.RU [NO OP-ED]", "DonghuaFast · OK.ru"); keep the prefix and the no-op-ed hint. */
     private fun okName(label: String): String {
         val prefix = label.substringBefore(" · ", "").let { if (it.isBlank()) "" else "$it · " }
         return prefix + OKRU + if (Regex("""(?i)op\W*ed""").containsMatchIn(label)) " (No OP-ED)" else ""
@@ -195,14 +178,12 @@ object AnichinExtractors {
         val names = mapOf("mobile" to 144, "lowest" to 240, "low" to 360, "sd" to 480, "hd" to 720, "full" to 1080,
             "quad" to 1440, "ultra" to 2160)
         val videos = meta.optJSONArray("videos") ?: JSONArray()
-        // MP4 per resolusi dulu: langsung kualitas penuh (HLS adaptif mulai dari 256x108 lalu naik pelan).
         for (i in 0 until videos.length()) {
             val v = videos.getJSONObject(i)
             val quality = names[v.optString("name")] ?: continue
             if (quality < 360) continue
             link(okName(label), v.getString("url"), "https://ok.ru/", quality, ExtractorLinkType.VIDEO, headers, emit, OKRU)
         }
-        // HLS sebagai cadangan (kualitas Unknown, jadi diurutkan setelah MP4).
         meta.optString("hlsManifestUrl").takeIf { it.isNotBlank() }?.let {
             link("${okName(label)} (auto)", it, "https://ok.ru/", Qualities.Unknown.value, ExtractorLinkType.M3U8, headers, emit, OKRU)
         }
@@ -210,7 +191,6 @@ object AnichinExtractors {
 
     // ---------------------------------------------------------- Dailymotion
 
-    /** Lewati proxy iklan (nunadrama/geo player) dan ambil langsung dari API Dailymotion. */
     private suspend fun dailymotion(label: String, url: String, subs: Subs, emit: Emit) {
         val id = Regex("""[?&]video=([A-Za-z0-9]+)""").find(url)?.groupValues?.get(1)
             ?: Regex("""/video/([A-Za-z0-9]+)""").find(url)?.groupValues?.get(1)
@@ -236,13 +216,7 @@ object AnichinExtractors {
 
     // --------------------------------------------------------------- Rumble
 
-    /**
-     * DNS-over-HTTPS lewat API JSON (Cloudflare, lalu Google), dengan timeout pendek per
-     * endpoint supaya resolusi yang gagal tidak menahan daftar server terlalu lama.
-     */
     private object JsonDoh : Dns {
-        // Lewat IP langsung: DNS operator (mis. Telkomsel) membelokkan nama cloudflare-dns.com /
-        // dns.google ke server blokir. Sertifikat kedua layanan mencakup alamat IP ini.
         private val endpoints = listOf(
             "https://1.1.1.1/dns-query?type=A&name=",
             "https://8.8.8.8/resolve?type=A&name=",
@@ -272,15 +246,10 @@ object AnichinExtractors {
         }
     }
 
-    /**
-     * rumble.com diblokir DNS ISP Indonesia, jadi halaman embed diambil dengan DoH.
-     * CDN videonya (rumble.cloud) tidak diblokir sehingga bisa diputar langsung.
-     */
     private val dohClient by lazy {
         app.baseClient.newBuilder().dns(JsonDoh).callTimeout(9, TimeUnit.SECONDS).build()
     }
 
-    /** Eksekusi OkHttp yang ikut batal saat coroutine dibatalkan (timeout per server). */
     private suspend fun Call.text(): String = suspendCancellableCoroutine { cont ->
         cont.invokeOnCancellation { cancel() }
         enqueue(object : Callback {
@@ -309,11 +278,6 @@ object AnichinExtractors {
             .forEach { link(label, it.groupValues[2], "https://rumble.com/", it.groupValues[1].toInt(), ExtractorLinkType.VIDEO, emit = emit, source = RUMBLE) }
     }
 
-    /**
-     * Relay Rumble milik DonghuaWorld ("Dark Server"): playi.donghuaworld.com/<rumbleId>.
-     * GET playing.donghuaworld.com/?json=1&id=<id> dengan header Origin wajib; isinya JSON embed Rumble
-     * (`ua` atau `u`: tar = HLS per kualitas, mp4) plus subtitle VTT di `cc`. ok:false = video dihapus.
-     */
     private suspend fun rumbleRelay(label: String, url: String, subs: Subs, emit: Emit) {
         val id = url.substringBefore('?').trimEnd('/').substringAfterLast('/').ifBlank { return }
         val json = JSONObject(
@@ -478,7 +442,6 @@ object AnichinExtractors {
 
     // ----------------------------------------------------------------- Mega
 
-    /** File Mega terenkripsi penuh (AES-CTR, kunci dari #fragment); didekripsi lewat proxy lokal. */
     private suspend fun mega(label: String, url: String, emit: Emit) {
         val decoded = URLDecoder.decode(url, "UTF-8")
         val match = Regex("""(?:embed|file)/([A-Za-z0-9_-]+)#([A-Za-z0-9_-]+)""").find(decoded)

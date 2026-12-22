@@ -1,4 +1,3 @@
-"""Pure parsers: animestream-theme pages (Anichin, DonghuaWorld) and SvelteKit __data.json (DonghuaFast)."""
 import html
 import json
 import re
@@ -23,12 +22,10 @@ def _first(tree, xpath: str):
 
 
 def page_path(url: str) -> str:
-    """Series page path, starting and ending with '/'."""
     return '/' + urlparse(url).path.strip('/') + '/'
 
 
 def series_list(page: str, base: str) -> list[tuple[str, str]]:
-    """(absolute url, title) of every title in /anime/list-mode/ (hrefs may be relative)."""
     tree = lxml.html.fromstring(page)
     seen = {}
     for a in tree.xpath(f'//div[{_cls("soralist")}]//a[{_cls("series")}][@href]'):
@@ -37,7 +34,6 @@ def series_list(page: str, base: str) -> list[tuple[str, str]]:
 
 
 def series_page(page: str, site: str, url: str) -> dict:
-    """A series page to a record: {site, key, title, alt, synopsis, released, type, latest_ep, first_ep}."""
     tree = lxml.html.fromstring(page)
     h1 = _first(tree, f'//h1[{_cls("entry-title")}]')
     alter = _first(tree, f'//span[{_cls("alter")}]')
@@ -76,7 +72,6 @@ def series_page(page: str, site: str, url: str) -> dict:
 
 
 def devalue(body: str, key: str):
-    """The value of `key` in the first data node of a SvelteKit __data.json response (devalue encoding)."""
     for node in json.loads(body).get('nodes') or []:
         if not node or node.get('type') != 'data':
             continue
@@ -88,13 +83,13 @@ def devalue(body: str, key: str):
 
 
 def _hydrate(flat: list, i: int, done: dict):
-    if i < 0:  # -1 undefined, -2 null, -3 NaN ...
+    if i < 0:
         return None
     if i in done:
         return done[i]
     v = flat[i]
     if isinstance(v, list):
-        if v and isinstance(v[0], str):  # a typed value such as ["Date", "..."]: keep as is
+        if v and isinstance(v[0], str):
             done[i] = v
             return v
         out = done[i] = []

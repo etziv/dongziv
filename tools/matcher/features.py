@@ -1,9 +1,7 @@
-"""Candidate pairs between two sites and the evidence for each pair (input of rules.rule_h)."""
 import collections
 import difflib
 from collections.abc import Iterator
 
-# Site pairs in the orientation the ground truth uses: (a site, b site).
 PAIRS = (('donghuafast', 'anichin'), ('donghuaworld', 'anichin'), ('donghuafast', 'donghuaworld'))
 
 
@@ -51,7 +49,6 @@ def unique_names(items: list[dict]) -> collections.Counter:
 
 
 def readings(rec: dict) -> list[tuple]:
-    """(latest, first) episode as labelled and, on pages with bracketed overall numbers, by those numbers."""
     out = [(rec.get('latest_ep'), rec.get('first_ep'))]
     if rec.get('overall_latest_ep') is not None:
         out.append((rec['overall_latest_ep'], rec.get('overall_first_ep')))
@@ -59,7 +56,6 @@ def readings(rec: dict) -> list[tuple]:
 
 
 def episode_span(a: dict, b: dict) -> tuple[tuple, tuple]:
-    """Each side's (latest, first) in the numbering whose latest is closest to the other side's (labelled wins ties)."""
     def gap(p):
         la, lb = p[0][0], p[1][0]
         return abs(la - lb) if la is not None and lb is not None else float('inf')
@@ -94,7 +90,6 @@ def pair_features(a: dict, b: dict, uniq_a: collections.Counter, uniq_b: collect
 
 
 def candidates(A: list[dict], B: list[dict]) -> Iterator[tuple[dict, dict]]:
-    """Pairs sharing a title word, squashed title, Chinese title prefix, character name or release date."""
     index = collections.defaultdict(set)
     for j, b in enumerate(B):
         for v in b['variants']:
@@ -130,7 +125,6 @@ def has_evidence(f: dict) -> bool:
 
 
 def all_pairs(items: dict[str, list[dict]]) -> Iterator[tuple[dict, dict, dict]]:
-    """(a, b, features) for every candidate pair with some evidence, over the three site pairs."""
     uniq = {site: unique_names(xs) for site, xs in items.items()}
     for sa, sb in PAIRS:
         for a, b in candidates(items.get(sa, []), items.get(sb, [])):

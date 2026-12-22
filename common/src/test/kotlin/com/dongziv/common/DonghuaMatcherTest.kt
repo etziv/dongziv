@@ -7,10 +7,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * DonghuaMatcher against the Python matcher (tools/matcher). The fixture in resources/donghua-matcher/ is written by
- * common/src/test/python/gen_donghua_matcher_fixture.py from tools/matcher/testdata.
- */
 class DonghuaMatcherTest {
     private data class Labelled(
         val a: Pair<String, String>, val b: Pair<String, String>, val label: String, val candidate: Boolean,
@@ -61,7 +57,6 @@ class DonghuaMatcherTest {
         private fun b(x: Boolean) = if (x) "1" else "0"
         private fun opt(x: Any?) = x?.toString() ?: "-"
 
-        /** features.py pair features in the generator's feature_text() form (ts left out). */
         private fun text(f: DonghuaMatcher.Features) = listOf(
             "cjk=${opt(f.cjk)}", "acr=${b(f.acr)}", "nm=${f.nm}", "nmu=${f.nmu}", "kind=${b(f.kind)}",
             "film=${b(f.film)}", "seas=${f.seas}", "ydiff=${opt(f.ydiff)}", "date=${b(f.date)}",
@@ -73,7 +68,6 @@ class DonghuaMatcherTest {
 
         private fun Set<String>.joined() = sorted().joinToString("|")
 
-        /** normalize.prepare() fields in the generator's prepared_row() form. */
         private fun row(p: Prepared): List<String?> = listOf(
             p.info.site, null, p.year?.toString(), p.date, p.kind, p.seasons.sorted().joinToString(","),
             b(p.sequelOnly), b(p.isFinal), b(p.motion), p.variants.joinToString("|") { it.joinToString(" ") },
@@ -167,10 +161,6 @@ class DonghuaMatcherTest {
         assertEquals("only python: ${python - kotlin}\nonly kotlin: ${kotlin - python}", python, kotlin)
     }
 
-    /**
-     * On the device only one title and a handful of candidates from the other site are known, so names are unique
-     * when they appear in at most one of them. Candidates here: the other-site titles labelled against the same title.
-     */
     @Test
     fun onDeviceNameApproximationKeepsPrecision() {
         val neighbours = labelled.groupBy { it.a to it.b.first }.mapValues { (_, ls) -> ls.map { it.b } }
@@ -230,7 +220,6 @@ class DonghuaMatcherTest {
         assertEquals("Text", DonghuaMatcher.cleanSynopsis("Text", null))
     }
 
-    /** DonghuaWorld season page "74 [205] (4K)" numbers episodes per season with the overall number in brackets. */
     @Test
     fun bracketedOverallNumberJoinsSeasonPageToAnichin() {
         assertEquals(205, DonghuaMatcher.overallEpisodeNumber("74 [205] (4K)"))
@@ -270,7 +259,6 @@ class DonghuaMatcherTest {
             DonghuaMatcher.nameIndex(emptyList())))
         assertEquals((205 to 1) to (205 to 4), DonghuaMatcher.episodeSpan(anichin, donghuaWorld))
 
-        // Lord of the Mysteries: 1..13, then "1 [14]".."3 [16]"; the labelled reading stays closest to Anichin's 13.
         val lord = Info("donghuaworld", "X", latestEpisode = 13, firstEpisode = 1, overallLatestEpisode = 16, overallFirstEpisode = 1)
         assertEquals((13 to 1) to (13 to 1), DonghuaMatcher.episodeSpan(Info("anichin", "X", latestEpisode = 13, firstEpisode = 1), lord))
     }

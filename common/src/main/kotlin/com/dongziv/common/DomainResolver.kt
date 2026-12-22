@@ -14,26 +14,13 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.net.URI
 
-/**
- * Pencari domain aktif untuk situs yang sering berganti domain (diblokir ISP).
- *
- * Urutan sumber petunjuk saat domain aktif gagal:
- *  1. domains.json di repo zivstream (bisa diubah tanpa update plugin),
- *  2. halaman pengalih resmi (mis. anichin.care) bila ada,
- *  3. daftar mirror yang dikenal.
- * Semua kandidat dicek paralel; yang dipakai adalah kandidat pertama (menurut urutan di
- * atas) yang halamannya benar-benar halaman situs tersebut.
- */
 class DomainResolver(
-    /** Nama situs di domains.json dan di penyimpanan, mis. "anichin". */
     private val site: String,
     default: String,
     private val landingPages: List<String> = emptyList(),
     private val mirrors: List<String> = emptyList(),
     private val isSitePage: (Document) -> Boolean,
-    /** Link di halaman pengalih/hub yang cocok pola ini ikut dijadikan kandidat (mis. Regex("nontondrama")). */
     private val hintPattern: Regex? = null,
-    /** Parser khusus situs untuk halaman pengalih (mis. daftar domain di dalam JavaScript). */
     private val hintParser: ((String) -> List<String>)? = null,
     storageKey: String = "DONGZIV_DOMAIN_${site.uppercase()}",
 ) {
@@ -54,7 +41,6 @@ class DomainResolver(
     var current: String = load(domainKey)?.let(::origin) ?: default.trimEnd('/')
         private set
 
-    /** Semua host yang pernah dipakai situs ini, untuk memindahkan URL bookmark lama. */
     private val knownHosts: MutableSet<String> = (
         listOf(default, current) + mirrors + load(historyKey).orEmpty().split('|')
     ).mapNotNull { origin(it)?.let { o -> URI(o).host } }.toMutableSet()
@@ -65,7 +51,6 @@ class DomainResolver(
     fun isKnownHost(host: String?): Boolean =
         host != null && (host in knownHosts || host.contains(site, ignoreCase = true))
 
-    /** Ganti host URL lama (bookmark/riwayat) ke domain aktif. */
     fun rebase(url: String): String {
         if (!url.startsWith("http")) return current + "/" + url.removePrefix("/")
         val host = runCatching { URI(url).host }.getOrNull() ?: return url
@@ -86,12 +71,8 @@ class DomainResolver(
         }
     }
 
-    /**
-     * Cari domain baru setelah [failed] tidak bisa dipakai.
-     * Mengembalikan true bila domain aktif sekarang berbeda dari [failed].
-     */
     suspend fun refresh(failed: String): Boolean = lock.withLock {
-        if (current != failed) return@withLock true // sudah diperbarui request lain
+        if (current != failed) return@withLock true
 
         val hints = coroutineScope {
             (listOf(async { fromRemote() }) + landingPages.map { async { fromLanding(it) } }).awaitAll()
@@ -105,7 +86,6 @@ class DomainResolver(
         current != failed
     }
 
-    /** domains.json: { "anichin": "https://..." } atau { "anichin": ["https://...", ...] } */
     private suspend fun fromRemote(): List<String> = runCatching {
         val json = JSONObject(app.get(REMOTE_DOMAINS, timeout = 10L).text)
         val value: Any? = json.opt(site)
@@ -116,9 +96,8 @@ class DomainResolver(
         }
     }.getOrDefault(emptyList())
 
-    /** Halaman pengalih/hub: newDomain = '...', meta refresh, canonical, atau link berpola [hintPattern]. */
     private suspend fun fromLanding(url: String): List<String> = runCatching {
-        val res = app.get(url, timeout = 15L) // redirect HTTP ikut diikuti
+        val res = app.get(url, timeout = 15L)
         val html = res.text
         val patternLinks = hintPattern?.let { pattern ->
             Regex("""href=["'](https?://[^"'#]+)""").findAll(html).map { it.groupValues[1] }
@@ -133,7 +112,6 @@ class DomainResolver(
         ) + patternLinks + (hintParser?.let { parse -> runCatching { parse(html) }.getOrNull() }.orEmpty())
     }.getOrDefault(emptyList())
 
-    /** Kembalikan origin akhir (setelah redirect) bila halamannya halaman situs ini. */
     private suspend fun probe(candidate: String): String? = runCatching {
         val res = app.get("$candidate/", timeout = 10L)
         if (res.isSuccessful && isSitePage(res.document)) origin(res.url) else null

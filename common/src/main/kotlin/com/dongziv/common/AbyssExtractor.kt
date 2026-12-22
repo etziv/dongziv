@@ -14,21 +14,14 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/**
- * Abyss / AbyssPlayer / Hydrax: data video di halaman embed dienkripsi AES-CTR dengan kunci
- * md5("user_id:slug:md5_id"). File MP4 di CDN-nya juga terenkripsi pada 64 KB pertama
- * (kunci md5(nama file)), jadi diputar lewat [LocalProxy] yang mendekripsi on-the-fly.
- */
 object AbyssExtractor {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
-    /** donghuaplanet.cloud = domain sendiri Abyss milik DonghuaWorld ("Light Server"). */
     fun isAbyss(host: String) =
         host.contains("abyss") || host == "short.icu" || host == "short.ink" || host.contains("donghuaplanet")
 
     suspend fun extract(label: String, url: String, referer: String, emit: (ExtractorLink) -> Unit) {
-        // Domain sendiri (mis. donghuaplanet.cloud) diblokir sebagian jaringan; slug yang sama ada di abyssplayer.com.
         val pageUrl = URI(url).let { if (it.host.orEmpty().contains("donghuaplanet")) "https://abyssplayer.com${it.path}" else url }
         val res = app.get(pageUrl, referer = referer, headers = mapOf("User-Agent" to UA), timeout = 15L)
         val datas = Regex("""datas\s*=\s*"([^"]+)"""").find(res.text)?.groupValues?.get(1) ?: return
@@ -43,10 +36,9 @@ object AbyssExtractor {
         val all = (0 until sources.length()).mapNotNull { sources.optJSONObject(it) }
             .filter { it.optBoolean("status", true) && it.optString("codec") != "av1" }
 
-        // Format lama: tanpa url/path, file diambil per potongan lewat /sora/ (lihat [legacy]).
         all.filter { it.optString("path").isBlank() }
             .groupBy { it.optString("label") }
-            .values.map { dupes -> dupes.maxByOrNull { it.optLong("size") }!! } // duplikat yang lebih kecil terpotong
+            .values.map { dupes -> dupes.maxByOrNull { it.optLong("size") }!! }
             .forEach { s -> legacy(label, info, mp4, media.optJSONArray("services"), s, emit) }
 
         for (s in all) {
@@ -69,14 +61,6 @@ object AbyssExtractor {
         }
     }
 
-    /**
-     * Format lama (sumber tanpa url/path). Potongan ke-i (ukuran [LEGACY_CHUNK]) ada di
-     *   https://<host>/sora/<size>/<token>
-     * token = b64(b64(AES-CTR(key, path + "/" + i))) tanpa '=', path = "/mp4/<md5_id>/<res_id>/<size>/<chunk>",
-     * key = md5hex dari NILAI digit ukuran file (bukan ASCII), counter = key[0:16]. Isinya plaintext.
-     * Host = domain yang memuat `sub`; bila ada daftar `services`, host dirotasi per potongan.
-     * Wajib Referer/Origin abyssplayer.com. Diverifikasi pada 4 video / 12 kualitas (Des 2026).
-     */
     private suspend fun legacy(
         label: String,
         info: JSONObject,

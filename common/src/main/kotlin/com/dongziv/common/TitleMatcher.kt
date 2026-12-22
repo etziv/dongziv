@@ -2,13 +2,6 @@ package com.dongziv.common
 
 import org.jsoup.parser.Parser
 
-/**
- * Mencocokkan judul series dari dua situs yang menulis judulnya berbeda-beda, mis.
- * "Wu Dong Qian Kun S7" = "Wu Dong Qian Kun Season 7",
- * "Soul Land 2: The Peerless Tang Clan" = "Soul Land 2: The Unrivaled Tang Sect",
- * "Against the Gods S2" ~ "Against the Gods" (season hanya disebut di satu sisi).
- * Diuji terhadap katalog Anichin (586 judul) vs DonghuaFast (70 judul), Des 2026.
- */
 object TitleMatcher {
     const val THRESHOLD = 0.8
 
@@ -32,7 +25,6 @@ object TitleMatcher {
         val toks = t.split(' ').filter { it.isNotBlank() }
             .flatMap { aliases[it] ?: listOf(wordNumbers[it] ?: it) }
             .toMutableList()
-        // "Martial God Asura 2" -> season 2 (bukan "100 000").
         if (toks.size >= 2 && toks.last().matches(Regex("""\d{1,2}""")) && !toks[toks.size - 2].matches(Regex("""\d+"""))) {
             toks[toks.size - 1] = "s" + toks.last()
         }
@@ -54,7 +46,6 @@ object TitleMatcher {
     }
 
     private fun similarity(a: String, b: String): Double {
-        // Rasio Ratcliff/Obershelp sederhana via LCS karakter, cukup untuk menangkap typo.
         if (a.isEmpty() || b.isEmpty()) return 0.0
         val dp = Array(a.length + 1) { IntArray(b.length + 1) }
         for (i in 1..a.length) for (j in 1..b.length) {
@@ -70,7 +61,7 @@ object TitleMatcher {
         val penalty = when {
             pa.season == pb.season -> 1.0
             pa.season != null && pb.season != null && setOf(pa.season, pb.season) != setOf("s1") -> return 0.0
-            else -> 0.85 // season hanya disebut di salah satu judul
+            else -> 0.85
         }
         val ka = pa.words.joinToString(" ")
         val kb = pb.words.joinToString(" ")
@@ -94,7 +85,6 @@ object TitleMatcher {
     fun score(a: String, b: String): Double =
         variants(a).maxOf { x -> variants(b).maxOf { y -> scoreOne(x, y) } }
 
-    /** Kandidat terbaik dengan skor >= [THRESHOLD], atau null. */
     fun <T> best(title: String, candidates: Collection<T>, titleOf: (T) -> String): T? =
         candidates.map { it to score(title, titleOf(it)) }
             .filter { it.second >= THRESHOLD }

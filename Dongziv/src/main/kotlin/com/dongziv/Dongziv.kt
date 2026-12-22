@@ -59,13 +59,11 @@ class Dongziv : MainAPI() {
         const val DEFAULT_DOMAIN = "https://anichin.moe"
 
 
-        /** Batas waktu satu server; server lambat/mati tidak menahan server lain. */
         private const val SERVER_TIMEOUT_MS = 10_000L
 
         private const val BROWSER_UA =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
-        /** Halaman Anichin asli punya div.listupd (atau div.soralist di list-mode); halaman pengalih tidak. */
         private fun isAnichinPage(doc: Document) = doc.selectFirst("div.listupd, div.soralist") != null
 
         private const val DONGHUAFAST_SECTION = "donghuafast"
@@ -74,7 +72,6 @@ class Dongziv : MainAPI() {
         private const val INDEX_TTL_MS = 60 * 60 * 1000L
         private const val AIR_DATE_TOLERANCE_MS = 3 * 24 * 60 * 60 * 1000L
 
-        /** Daftar semua judul Anichin (list-mode), dipakai untuk mencocokkan judul DonghuaFast. */
         private val indexLock = Mutex()
         private var indexCache: List<Pair<String, String>> = emptyList()
         private var indexAt = 0L
@@ -83,9 +80,7 @@ class Dongziv : MainAPI() {
             DomainResolver(
                 site = "anichin",
                 default = DEFAULT_DOMAIN,
-                // Halaman pengalih resmi (anichin.dev/.club ikut mengarah ke anichin.care).
                 landingPages = listOf("https://anichin.care/", "https://anichin.dev/", "https://anichin.club/"),
-                // Domain lama/cadangan; yang diblokir ISP akan gagal cepat dan dilewati.
                 mirrors = listOf(
                     "https://anichin.moe", "https://anichin.my.id", "https://anichin.vip", "https://anichin.top",
                     "https://anichin.site", "https://anichin.xyz",
@@ -107,26 +102,18 @@ class Dongziv : MainAPI() {
         AI_DONGHUA_SECTION to "AI Donghua",
     )
 
-    /** Gambar Anichin dilindungi hotlink: wajib User-Agent browser + Referer. */
     private val imageHeaders get() = mapOf("User-Agent" to BROWSER_UA, "Referer" to "$mainUrl/")
 
     // ---------------------------------------------------------------- domain
 
     init {
-        // Thumbnail episode lewat proxy lokal (CloudStream tidak mengirim header untuk gambar episode).
         LocalProxy.imageReferer = { host -> if (domains.isKnownHost(host)) "$mainUrl/" else null }
     }
 
     private fun rebase(url: String) = domains.rebase(url)
 
-    /**
-     * Ambil halaman Anichin. Domain aktif dicoba dulu (cepat); pencarian domain baru
-     * (domains.json, anichin.care, mirror) hanya dilakukan bila domain aktif gagal.
-     */
     private suspend fun fetch(url: String): Document {
         val domainUsed = mainUrl
-        // Dua percobaan ke domain aktif dulu: gangguan jaringan sesaat jauh lebih sering
-        // daripada ganti domain.
         repeat(2) {
             tryFetch(url)?.let { return it }
         }
@@ -136,7 +123,6 @@ class Dongziv : MainAPI() {
         throw ErrorLoadingException("Anichin tidak dapat diakses, coba lagi nanti")
     }
 
-    /** Listing pages (home sections, list-mode) kept 10 min in memory: reopening home is instant. */
     private val pageCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Document>>()
 
     private fun isListing(url: String) = url.trimEnd('/') == mainUrl || "/page/" in url || "/anime/?" in url || url.contains("list-mode")
@@ -152,7 +138,6 @@ class Dongziv : MainAPI() {
         if (!res.isSuccessful) return null
         val doc = res.document
         if (!isAnichinPage(doc)) return null
-        // Domain lama yang me-redirect ke domain baru: ikut pindah.
         DomainResolver.origin(res.url)?.takeIf { it != mainUrl }?.let { domains.update(it) }
         return doc
     }
@@ -177,7 +162,6 @@ class Dongziv : MainAPI() {
     private fun Element.toSearchResult(): SearchResponse? {
         val link = selectFirst("div.bsx > a, a") ?: return null
         val href = fixUrl(link.attr("href"))
-        // Kartu episode berisi judul series di .tt (tanpa h2), kartu series cukup title.
         val title = selectFirst("div.tt")?.ownText()?.trim()?.ifBlank { null }
             ?: link.attr("title").ifBlank { selectFirst("h2")?.text() }
             ?: return null
@@ -192,7 +176,6 @@ class Dongziv : MainAPI() {
 
     // ------------------------------------------------------- DonghuaFast
 
-    /** (judul, url) semua series Anichin dari halaman list-mode (satu request, di-cache 1 jam). */
     private suspend fun anichinIndex(): List<Pair<String, String>> = indexLock.withLock {
         if (indexCache.isNotEmpty() && System.currentTimeMillis() - indexAt < INDEX_TTL_MS) return indexCache
         val fresh = runCatching {
@@ -215,10 +198,6 @@ class Dongziv : MainAPI() {
             addSub(latestEpisode)
         }
 
-    /**
-     * Judul DonghuaFast yang tidak punya padanan di Anichin. Dengan matches.json cukup grupnya (tanpa unduh daftar
-     * Anichin dan tanpa pencocokan di HP, D-007); tanpa file itu baru pencocokan judul.
-     */
     private suspend fun donghuaFastOnly(): List<DonghuaFast.Title> {
         val matches = Matches.index()
         val catalog = DonghuaFast.catalog()
@@ -230,7 +209,6 @@ class Dongziv : MainAPI() {
     private fun DonghuaWorld.Card.toSearchResult(): SearchResponse =
         newAnimeSearchResponse(title, DonghuaWorld.urlOf(path), typeOf(type)) { posterUrl = poster }
 
-    /** Judul DonghuaWorld yang tampil sendiri: tidak tergabung, atau penomoran episodenya berbeda. */
     private fun DonghuaWorld.Card.isOwnEntry(matches: Matches.Index): Boolean {
         val group = matches.donghuaworld(path) ?: return true
         return (group.anichin == null && group.donghuafast == null) || !group.dwSameNumbering
@@ -248,7 +226,6 @@ class Dongziv : MainAPI() {
             addSub(episode)
         }
 
-    /** Page 1 of each section comes from [HomeCache] when saved, so opening the app needs no network at all. */
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         if (page > 1) return fetchMainPage(page, request)
         val cached = HomeCache.get(request.data) {
@@ -266,7 +243,6 @@ class Dongziv : MainAPI() {
             return newHomePageResponse(request.name, items, hasNext = false)
         }
         if (request.data == DONGHUAWORLD_SECTION || request.data == AI_DONGHUA_SECTION) {
-            // AI Donghua punya seksi dan paginasi sendiri (filter situs type=ai donghua).
             val ai = request.data == AI_DONGHUA_SECTION
             val matches = Matches.index()
             val cards = DonghuaWorld.listing(page, if (ai) "ai donghua" else null)
@@ -299,7 +275,6 @@ class Dongziv : MainAPI() {
         }.getOrDefault(emptyList())
         val matches = matchesDeferred.await()
         val words = query.lowercase().split(Regex("""\s+""")).filter { it.isNotBlank() }
-        // Urutan sumber: Anichin, DonghuaFast, DonghuaWorld; judul yang sudah tampil tidak diulang.
         val donghuaFast = dfDeferred.await()
             .filter { df -> words.all { df.title.lowercase().contains(it) } }
             .filter { df ->
@@ -335,7 +310,6 @@ class Dongziv : MainAPI() {
             val group = matches.donghuafast(id)
             if (group?.anichin != null) return loadAnichin(mainUrl + group.anichin, group)
             if (group == null) {
-                // Tanpa grup harian: cocokkan judul di perangkat.
                 val df = DonghuaFast.anime(id) ?: throw ErrorLoadingException("DonghuaFast tidak dapat diakses")
                 val match = runCatching { TitleMatcher.best(df.info.title, anichinIndex()) { it.first } }.getOrNull()
                 if (match != null) return loadAnichin(match.second, Matches.Group(null, id, null, false))
@@ -354,7 +328,6 @@ class Dongziv : MainAPI() {
     private fun episodeNumber(text: String?): Int? =
         text?.let { Regex("""(\d+(?:\.\d+)?)""").find(it)?.groupValues?.get(1)?.toDoubleOrNull()?.toInt() }
 
-    /** "Judul Series Episode 05 Subtitle Indonesia" -> "Episode 05"; judul khusus dibiarkan. */
     private fun shortEpisodeName(name: String?, series: String): String? = name
         ?.replace(Regex("""(?i)\s*subtitle\s+indonesia\s*$"""), "")
         ?.let { if (it.startsWith(series, ignoreCase = true)) it.substring(series.length) else it }
@@ -363,14 +336,9 @@ class Dongziv : MainAPI() {
 
     // -------------------------------------------------- merging sources
 
-    /**
-     * Episode data: a plain Anichin URL, or JSON with one key per source:
-     * "a" = Anichin episode URL, "d" = "animeId/episodeId" (DonghuaFast), "w" = DonghuaWorld episode path.
-     */
     private fun dataOf(episode: Episode): JSONObject =
         if (episode.data.startsWith("{")) JSONObject(episode.data) else JSONObject().put("a", episode.data)
 
-    /** Adds [extra] (number to reference) under [key]; a number not yet listed becomes a new episode. */
     private fun attach(episodes: List<Episode>, extra: List<Pair<Int, String>>, key: String, poster: String?): List<Episode> {
         if (extra.isEmpty()) return episodes
         val byNumber = episodes.filter { it.episode != null }.associateBy { it.episode }
@@ -393,12 +361,6 @@ class Dongziv : MainAPI() {
     private fun DonghuaFast.Anime.refs() =
         episodes.mapNotNull { ep -> ep.number?.let { it to "${info.id}/${ep.id}" } }
 
-    /**
-     * DonghuaWorld episodes by the main source's numbers. A page holding several seasons (bracketed overall numbers
-     * "1 [125]", or a number used twice) is placed by air date on [main], the main source's episodes: nearest within
-     * 3 days, each number once, a tie going to the same number, else the lowest. Episodes aired after the main
-     * source's newest continue its numbering; one that cannot be placed is left out rather than misplaced.
-     */
     private fun DonghuaWorld.Series.refs(main: List<Episode> = emptyList()): List<Pair<Int, String>> {
         val numbers = episodes.mapNotNull { it.number }
         val severalSeasons = episodes.any { it.absolute != null } || numbers.size != numbers.toSet().size
@@ -427,7 +389,6 @@ class Dongziv : MainAPI() {
             withTimeoutOrNull(8_000L) { runCatching { DonghuaWorld.series(path) }.getOrNull() }
         }
 
-    /** Same numbers as tools/matcher reads them (parse.series_page). */
     private fun DonghuaWorld.Series.toMatchInfo(): DonghuaMatcher.Info {
         val labelled = episodes.mapNotNull { DonghuaMatcher.episodeNumber(it.label) }
         val overall = if (episodes.none { '[' in it.label }) emptyList()
@@ -454,18 +415,11 @@ class Dongziv : MainAPI() {
         latestEpisode = latestEpisode,
     )
 
-    /** Same tolerance as tools/matcher: latest episodes within max(3, 25 %). */
     private fun sameNumbering(main: Int?, other: Int?): Boolean {
         if (main == null || other == null) return false
         return kotlin.math.abs(main - other) <= maxOf(3, (maxOf(main, other) * 0.25).toInt())
     }
 
-    /**
-     * D-007: an Anichin title missing from matches.json is matched once with rule H (no catalog-wide character names,
-     * so it never merges wrongly) and the result is kept in [MatchCache]; a "no match" is retried only after the
-     * other sites' catalogs grew. DonghuaFast is checked against its whole catalog (one cached request); DonghuaWorld
-     * opens at most 4 closest titles, 3 s in total. A timeout is never cached as "no match".
-     */
     private suspend fun onDeviceGroup(anichinPath: String, self: DonghuaMatcher.Info): Matches.Group? = coroutineScope {
         val dfCatalogDeferred = async { runCatching { DonghuaFast.catalog() }.getOrDefault(emptyList()) }
         val dwCatalog = runCatching { DonghuaWorld.catalog() }.getOrDefault(emptyList())
@@ -548,11 +502,8 @@ class Dongziv : MainAPI() {
     }
 
     private suspend fun loadAnichin(url: String, preset: Matches.Group?): LoadResponse = coroutineScope {
-        // Katalog DonghuaFast hanya perlu untuk pencocokan di perangkat (tanpa grup harian).
         val matches = Matches.index()
         val doc = fetch(url)
-        // Halaman series punya .bigcontent + .eplister; halaman episode punya .single-info
-        // dan daftar episode lengkap juga, jadi cukup satu request untuk keduanya.
         val isSeries = doc.selectFirst("div.eplister") != null
         val info = if (isSeries) doc.selectFirst("div.bigcontent") ?: doc else doc.selectFirst("div.single-info") ?: doc
 
@@ -581,7 +532,6 @@ class Dongziv : MainAPI() {
             ?.let { Regex("""\d{4}""").find(it)?.value?.toIntOrNull() }
         val rating = info.selectFirst("div.rating strong")?.text()
             ?.let { Regex("""\d+(?:\.\d+)?""").find(it)?.value?.toDoubleOrNull() }
-        // div.desc di halaman series hanya teks SEO ("Tonton streaming ..."), jadi dilewati.
         val plot = (doc.select("div[itemprop=description]") + info.select("div.desc.mindes, div.desc"))
             .map { it.text().trim() }
             .firstOrNull { it.isNotBlank() && !it.startsWith("Tonton streaming", true) }
@@ -600,13 +550,10 @@ class Dongziv : MainAPI() {
                 name = shortEpisodeName(epTitle, title)
                 episode = episodeNumber(numText) ?: episodeNumber(epTitle?.substringAfter("Episode", ""))
                 date = parseDate(dateText)
-                // Halaman episode punya thumbnail per episode; halaman series tidak.
                 posterUrl = (a.selectFirst("div.thumbnel")?.image() ?: seriesPoster)?.let { LocalProxy.imageUrl(it) }
             })
         }.reversed()
 
-        // Sumber lain (penomoran episode sama), diambil paralel: DonghuaFast lalu DonghuaWorld.
-        // Judul yang belum ada di matches.json: dicocokkan sekali di HP (D-007).
         val sources = group ?: onDeviceGroup(
             java.net.URI(seriesUrl).path,
             DonghuaMatcher.Info(
@@ -643,13 +590,11 @@ class Dongziv : MainAPI() {
 
     // ---------------------------------------------------------------- links
 
-    /** Hapus penanda iklan dari nama server, sisanya dibiarkan seperti di dropdown. */
     private fun cleanLabel(label: String): String = label
         .replace(Regex("""(?i)\s*\[(ads|setting dns|use vpn|banyak iklan[^]]*|ganti server[^]]*|sekarang banyak[^]]*)]"""), "")
         .trim()
         .ifBlank { "Server" }
 
-    /** Ambil URL embed dari isi option mirror (HTML iframe, shortcode, atau div Vidguard). */
     private fun embedUrl(decoded: String): String? {
         val html = Jsoup.parse(decoded)
         html.selectFirst("iframe[src], iframe[SRC]")?.attr("src")?.takeIf { it.isNotBlank() }?.let {
@@ -664,11 +609,6 @@ class Dongziv : MainAPI() {
         return Regex("""https?://[^\s"'<>]+""").find(decoded)?.value
     }
 
-    /**
-     * Server order (boss 2026-12-21): OK.ru, then Rumble, then the rest by resolution, regardless of the site;
-     * equal resolution goes to the more stable host. CloudStream sorts by quality and keeps the arrival order on ties,
-     * and starts playback only after every server finished, so links are buffered and emitted in this order.
-     */
     private fun serverRank(link: ExtractorLink): Int {
         val host = runCatching { java.net.URI(link.url).host.orEmpty() }.getOrDefault("")
         return when {
@@ -682,7 +622,7 @@ class Dongziv : MainAPI() {
         val host = runCatching { java.net.URI(link.url).host.orEmpty() }.getOrDefault("")
         return when {
             host.contains("dailymotion") || host.contains("dmcdn") -> 0
-            host == "127.0.0.1" -> 1 // Abyss / Mega lewat proxy lokal
+            host == "127.0.0.1" -> 1
             host.contains("drive.usercontent.google") || host.contains("kinescope") -> 2
             else -> 3
         }
@@ -694,8 +634,6 @@ class Dongziv : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // OK.ru and Rumble go out at once: CloudStream shows "Skip loading" and, with source priority 10, starts
-        // playing without waiting for the slowest server. The rest is emitted sorted when every server finished.
         var found = false
         val rest = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
         collectLinks(data, subtitleCallback) { link ->
@@ -714,7 +652,6 @@ class Dongziv : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         if (!data.startsWith("{")) return anichinLinks(data, subtitleCallback, callback)
-        // Episode gabungan: server semua sumber diambil paralel.
         val json = JSONObject(data)
         var found = false
         val emit: (ExtractorLink) -> Unit = { found = true; callback(it) }
@@ -750,7 +687,6 @@ class Dongziv : MainAPI() {
 
         val referer = "$mainUrl/"
         var found = false
-        // Semua server diekstrak paralel; link muncul di CloudStream begitu siap.
         servers.amap<Pair<String, String>, Unit> { (label, url) ->
             val done = withTimeoutOrNull(SERVER_TIMEOUT_MS) {
                 runCatching<Unit> {
