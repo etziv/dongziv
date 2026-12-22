@@ -229,4 +229,49 @@ class DonghuaMatcherTest {
         assertEquals("", DonghuaMatcher.cleanSynopsis(null, "X"))
         assertEquals("Text", DonghuaMatcher.cleanSynopsis("Text", null))
     }
+
+    /** DonghuaWorld season page "74 [205] (4K)" numbers episodes per season with the overall number in brackets. */
+    @Test
+    fun bracketedOverallNumberJoinsSeasonPageToAnichin() {
+        assertEquals(205, DonghuaMatcher.overallEpisodeNumber("74 [205] (4K)"))
+        assertEquals(32, DonghuaMatcher.overallEpisodeNumber("15-16 [31-32] (4K)"))
+        assertEquals(46, DonghuaMatcher.overallEpisodeNumber("46 (4K) [END]"))
+        assertEquals(74, DonghuaMatcher.episodeNumber("74 [205] (4K)"))
+
+        val labels = listOf("1 [125] (4K)", "2 [126] (4K)", "3 [127] (4K)") + (4..45).map { "$it (4K)" } +
+            listOf("46 (4K) [END]") + (47..58).map { "$it [${it + 130}] (4K)" } + listOf("58 [189] (4K)") +
+            (59..74).map { "$it [${it + 131}] (4K)" }
+        val labelled = labels.mapNotNull(DonghuaMatcher::episodeNumber)
+        val overall = labels.mapNotNull(DonghuaMatcher::overallEpisodeNumber)
+        val anichin = Info(
+            site = "anichin",
+            title = "A Record of A Mortal’s Journey to Immortality",
+            alt = "凡人修仙传",
+            synopsis = "Bocah biasa Han Li terlahir dalam kemiskinan.",
+            type = "Donghua",
+            releaseDate = "Jul 25, 2020",
+            latestEpisode = 205,
+            firstEpisode = 1,
+        )
+        val donghuaWorld = Info(
+            site = "donghuaworld",
+            title = "A Record Of Mortal’s Journey To Immortality Season 5",
+            alt = "A Record Of Mortal’s Journey To Immortality Season 5, 凡人修仙传 第第五季, " +
+                "Fanren Xiu Xian Chuan 5th Season , A Mortal's Journey to Immortality Season 4",
+            synopsis = "Young Han Li, born an ordinary mortal, embarks on a quest for greatness.",
+            type = "Donghua",
+            releaseDate = "Nov 25, 2023",
+            latestEpisode = labelled.maxOrNull(),
+            firstEpisode = labelled.minOrNull(),
+            overallLatestEpisode = overall.maxOrNull(),
+            overallFirstEpisode = overall.minOrNull(),
+        )
+        assertTrue(DonghuaMatcher.matches(DonghuaMatcher.prepare(anichin), DonghuaMatcher.prepare(donghuaWorld),
+            DonghuaMatcher.nameIndex(emptyList())))
+        assertEquals((205 to 1) to (205 to 4), DonghuaMatcher.episodeSpan(anichin, donghuaWorld))
+
+        // Lord of the Mysteries: 1..13, then "1 [14]".."3 [16]"; the labelled reading stays closest to Anichin's 13.
+        val lord = Info("donghuaworld", "X", latestEpisode = 13, firstEpisode = 1, overallLatestEpisode = 16, overallFirstEpisode = 1)
+        assertEquals((13 to 1) to (13 to 1), DonghuaMatcher.episodeSpan(Info("anichin", "X", latestEpisode = 13, firstEpisode = 1), lord))
+    }
 }

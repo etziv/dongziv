@@ -31,6 +31,9 @@ object DonghuaMatcher {
         /** Highest and lowest episode number of the episode list. */
         val latestEpisode: Int? = null,
         val firstEpisode: Int? = null,
+        /** The same by [overallEpisodeNumber], only for a list with bracketed overall numbers ("74 [205] (4K)"). */
+        val overallLatestEpisode: Int? = null,
+        val overallFirstEpisode: Int? = null,
     )
 
     class Prepared internal constructor(
@@ -131,6 +134,31 @@ object DonghuaMatcher {
         return pyInt((m.groups[2] ?: m.groups[1]!!).value)
     }
 
+    /** normalize.overall_episode_number: "74 [205] (4K)" -> 205, "15-16 [31-32]" -> 32, else [episodeNumber]. */
+    fun overallEpisodeNumber(label: String?): Int? {
+        val m = BRACKETED.find(label ?: "") ?: return episodeNumber(label)
+        return pyInt((m.groups[2] ?: m.groups[1]!!).value)
+    }
+
+    /** features.readings: (latest, first) as labelled and, when the list has bracketed numbers, by those. */
+    private fun readings(info: Info): List<Pair<Int?, Int?>> = listOfNotNull(
+        info.latestEpisode to info.firstEpisode,
+        info.overallLatestEpisode?.let { it to info.overallFirstEpisode },
+    )
+
+    /**
+     * features.episode_span: each side's (latest, first) in the numbering whose latest is closest to the other side's;
+     * the labelled numbering wins ties.
+     */
+    fun episodeSpan(a: Info, b: Info): Pair<Pair<Int?, Int?>, Pair<Int?, Int?>> {
+        val pairs = readings(a).flatMap { ra -> readings(b).map { rb -> ra to rb } }
+        return pairs.minBy { (ra, rb) ->
+            val la = ra.first
+            val lb = rb.first
+            if (la != null && lb != null) kotlin.math.abs(la - lb).toDouble() else Double.POSITIVE_INFINITY
+        }
+    }
+
     // ---- pair features (features.py) and rule H (rules.py)
 
     internal data class Features(
@@ -157,8 +185,9 @@ object DonghuaMatcher {
 
     internal fun features(a: Prepared, b: Prepared, idx: NameIndex): Features {
         val shared = a.names intersect b.names
-        val la = a.info.latestEpisode
-        val lb = b.info.latestEpisode
+        val (spanA, spanB) = episodeSpan(a.info, b.info)
+        val la = spanA.first
+        val lb = spanB.first
         val ya = a.year
         val yb = b.year
         return Features(
@@ -180,7 +209,7 @@ object DonghuaMatcher {
             tail = a.tails.any { it in b.full } || b.tails.any { it in a.full } || a.tails.any { it in b.tails },
             seqA = a.sequelOnly && a.seasons.isNotEmpty(),
             seqB = b.sequelOnly && b.seasons.isNotEmpty(),
-            firstA = a.info.firstEpisode, firstB = b.info.firstEpisode,
+            firstA = spanA.second, firstB = spanB.second,
             seasonsA = a.seasons.sorted(), seasonsB = b.seasons.sorted(),
         )
     }
@@ -496,6 +525,7 @@ object DonghuaMatcher {
     }
 
     private val EPISODE = Regex("($D+)(?:$S*-$S*($D+))?")
+    private val BRACKETED = Regex("""\[$S*($D+)(?:$S*-$S*($D+))?$S*]""")
     private val LEADING_TAG = Regex("^\\[[^\\]]*\\]$S*")
 
     // ---- character names (pinyin "Surname Given") found in a synopsis

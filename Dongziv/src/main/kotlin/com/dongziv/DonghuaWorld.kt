@@ -14,6 +14,8 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 /**
  * donghuaworld.com: WordPress "animestream" like Anichin, but English labels, absolute links, and episode
@@ -29,7 +31,11 @@ object DonghuaWorld {
         val isAi get() = type?.contains("ai", ignoreCase = true) == true
     }
 
-    data class Episode(val number: Int?, val path: String, val label: String)
+    /**
+     * [number] is the number as labelled ("74 [205] (4K)" -> 74); [absolute] the bracketed overall number (205) that
+     * season pages add to some episodes; [date] the air date.
+     */
+    data class Episode(val number: Int?, val path: String, val label: String, val absolute: Int? = null, val date: Long? = null)
 
     data class Series(
         val path: String,
@@ -94,6 +100,13 @@ object DonghuaWorld {
     /** "172 (4K)" -> 172, "Part 3" -> 3, "13-25" -> 13; "Movie (4K)" -> null. */
     private fun number(label: String): Int? = Regex("""\d+""").find(label)?.value?.toIntOrNull()
 
+    /** "74 [205] (4K)" -> 205; "46 (4K) [END]" -> null. */
+    private fun absolute(label: String): Int? = Regex("""\[(\d+)]""").find(label)?.groupValues?.get(1)?.toIntOrNull()
+
+    private val dateFormat = SimpleDateFormat("MMMM d, yyyy", Locale.ENGLISH)
+
+    private fun date(text: String?): Long? = text?.trim()?.let { runCatching { dateFormat.parse(it)?.time }.getOrNull() }
+
     suspend fun series(path: String): Series? {
         val doc = page(urlOf(path))
         val title = doc.selectFirst("h1.entry-title")?.text()?.trim() ?: return null
@@ -103,7 +116,8 @@ object DonghuaWorld {
         }
         val episodes = doc.select("div.eplister li a[href]").mapNotNull { a ->
             val label = a.selectFirst("div.epl-num")?.text()?.trim().orEmpty()
-            Episode(number(label), pathOf(a.absUrl("href")), label.ifBlank { a.selectFirst("div.epl-title")?.text().orEmpty() })
+            Episode(number(label), pathOf(a.absUrl("href")), label.ifBlank { a.selectFirst("div.epl-title")?.text().orEmpty() },
+                absolute(label), date(a.selectFirst("div.epl-date")?.text()))
         }.reversed()
         return Series(
             path = Matches.normalize(path),

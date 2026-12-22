@@ -1,5 +1,6 @@
 """Matched pairs to title groups (at most one title per site, a title in at most one group) and the matches.json doc."""
 from rules import episodes_agree, episodes_close
+from features import episode_span
 
 SITES = ('anichin', 'donghuafast', 'donghuaworld')
 
@@ -31,7 +32,7 @@ def build_groups(pairs: list[tuple[dict, dict, dict]]) -> list[dict[str, dict]]:
 def dw_numbering(group: dict[str, dict]) -> str:
     """'same' when DonghuaWorld's latest episode is within max(3, 25%) of the main source's latest."""
     main = group.get('anichin') or group.get('donghuafast')
-    lm, lw = main.get('latest_ep'), group['donghuaworld'].get('latest_ep')
+    (lm, _), (lw, _) = episode_span(main, group['donghuaworld'])
     if lm is None or lw is None:
         return 'differs'
     return 'same' if abs(lw - lm) <= max(3, 0.25 * lm) else 'differs'

@@ -72,6 +72,7 @@ class Dongziv : MainAPI() {
         private const val DONGHUAWORLD_SECTION = "donghuaworld"
         private const val AI_DONGHUA_SECTION = "donghuaworld-ai"
         private const val INDEX_TTL_MS = 60 * 60 * 1000L
+        private const val AIR_DATE_TOLERANCE_MS = 3 * 24 * 60 * 60 * 1000L
 
         /** Daftar semua judul Anichin (list-mode), dipakai untuk mencocokkan judul DonghuaFast. */
         private val indexLock = Mutex()
@@ -392,23 +393,58 @@ class Dongziv : MainAPI() {
     private fun DonghuaFast.Anime.refs() =
         episodes.mapNotNull { ep -> ep.number?.let { it to "${info.id}/${ep.id}" } }
 
-    private fun DonghuaWorld.Series.refs() = episodes.mapNotNull { ep -> ep.number?.let { it to ep.path } }
+    /**
+     * DonghuaWorld episodes by the main source's numbers. A page holding several seasons (bracketed overall numbers
+     * "1 [125]", or a number used twice) is placed by air date on [main], the main source's episodes: nearest within
+     * 3 days, each number once, a tie going to the same number, else the lowest. Episodes aired after the main
+     * source's newest continue its numbering; one that cannot be placed is left out rather than misplaced.
+     */
+    private fun DonghuaWorld.Series.refs(main: List<Episode> = emptyList()): List<Pair<Int, String>> {
+        val numbers = episodes.mapNotNull { it.number }
+        val severalSeasons = episodes.any { it.absolute != null } || numbers.size != numbers.toSet().size
+        if (!severalSeasons) return episodes.mapNotNull { ep -> ep.number?.let { it to ep.path } }
+        val dated = main.filter { it.episode != null && it.date != null }
+        if (dated.isEmpty()) return emptyList()
+        val taken = HashSet<Int>()
+        val placed = episodes.filter { it.date != null }.mapNotNull { ep ->
+            val near = dated.filter { it.episode !in taken }
+                .map { it.episode!! to kotlin.math.abs(it.date!! - ep.date!!) }
+                .filter { it.second <= AIR_DATE_TOLERANCE_MS }
+            val closest = near.minOfOrNull { it.second } ?: return@mapNotNull null
+            val tied = near.filter { it.second == closest }.map { it.first }
+            val number = tied.firstOrNull { it == ep.absolute || it == ep.number } ?: tied.min()
+            taken += number
+            number to ep.path
+        }
+        val lastAired = dated.maxOf { it.date!! } + AIR_DATE_TOLERANCE_MS
+        var next = dated.maxOf { it.episode!! }
+        val newer = episodes.filter { (it.date ?: 0L) > lastAired }.sortedBy { it.date }.map { ++next to it.path }
+        return placed + newer
+    }
 
     private suspend fun donghuaWorldFor(group: Matches.Group?): DonghuaWorld.Series? =
         group?.donghuaworld?.takeIf { group.dwSameNumbering }?.let { path ->
             withTimeoutOrNull(8_000L) { runCatching { DonghuaWorld.series(path) }.getOrNull() }
         }
 
-    private fun DonghuaWorld.Series.toMatchInfo() = DonghuaMatcher.Info(
-        site = "donghuaworld",
-        title = title,
-        alt = alt,
-        synopsis = DonghuaMatcher.cleanSynopsis(synopsis, title),
-        type = type,
-        releaseDate = released,
-        latestEpisode = episodes.mapNotNull { it.number }.maxOrNull(),
-        firstEpisode = episodes.mapNotNull { it.number }.minOrNull(),
-    )
+    /** Same numbers as tools/matcher reads them (parse.series_page). */
+    private fun DonghuaWorld.Series.toMatchInfo(): DonghuaMatcher.Info {
+        val labelled = episodes.mapNotNull { DonghuaMatcher.episodeNumber(it.label) }
+        val overall = if (episodes.none { '[' in it.label }) emptyList()
+        else episodes.mapNotNull { DonghuaMatcher.overallEpisodeNumber(it.label) }
+        return DonghuaMatcher.Info(
+            site = "donghuaworld",
+            title = title,
+            alt = alt,
+            synopsis = DonghuaMatcher.cleanSynopsis(synopsis, title),
+            type = type,
+            releaseDate = released,
+            latestEpisode = labelled.maxOrNull(),
+            firstEpisode = labelled.minOrNull(),
+            overallLatestEpisode = overall.maxOrNull(),
+            overallFirstEpisode = overall.minOrNull(),
+        )
+    }
 
     private fun DonghuaFast.Title.toMatchInfo() = DonghuaMatcher.Info(
         site = "donghuafast",
@@ -455,7 +491,7 @@ class Dongziv : MainAPI() {
             anichin = path,
             donghuafast = df?.id,
             donghuaworld = dw?.path,
-            dwSameNumbering = dw != null && sameNumbering(self.latestEpisode, dw.episodes.mapNotNull { it.number }.maxOrNull()),
+            dwSameNumbering = dw != null && DonghuaMatcher.episodeSpan(self, dw.toMatchInfo()).let { (main, other) -> sameNumbering(main.first, other.first) },
         )
         Log.i(name, "Cocokkan ${self.title}: DF=${df?.title} DW=${dw?.title} (${shortlist.size} kandidat, ${System.currentTimeMillis() - started} ms)")
         if (group != null || (fetched != null && dwCatalog.isNotEmpty() && dfCatalog.isNotEmpty())) {
@@ -588,7 +624,7 @@ class Dongziv : MainAPI() {
         val dfDeferred = async { dfId?.let { withTimeoutOrNull(8_000L) { runCatching { DonghuaFast.anime(it) }.getOrNull() } } }
         val dwDeferred = async { donghuaWorldFor(sources) }
         val poster = seriesPoster?.let { LocalProxy.imageUrl(it) }
-        val merged = attach(attach(episodes, dfDeferred.await()?.refs().orEmpty(), "d", poster), dwDeferred.await()?.refs().orEmpty(), "w", poster)
+        val merged = attach(attach(episodes, dfDeferred.await()?.refs().orEmpty(), "d", poster), dwDeferred.await()?.refs(episodes).orEmpty(), "w", poster)
 
         newAnimeLoadResponse(title, seriesUrl, type) {
             posterUrl = seriesPoster

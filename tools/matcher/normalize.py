@@ -127,6 +127,14 @@ def episode_number(label: str | None) -> int | None:
     return int(m.group(2) or m.group(1))
 
 
+def overall_episode_number(label: str | None) -> int | None:
+    """DonghuaWorld pages holding several seasons label "74 [205] (4K)": episode 74 of its season, 205 overall."""
+    b = re.search(r'\[\s*(\d+)(?:\s*-\s*(\d+))?\s*\]', label or '')
+    if b:
+        return int(b.group(2) or b.group(1))
+    return episode_number(label)
+
+
 def clean_synopsis(s: str | None, title: str | None) -> str:
     s = s or ''
     t = (title or '').strip()

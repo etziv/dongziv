@@ -6,7 +6,7 @@ from urllib.parse import urljoin, urlparse
 
 import lxml.html
 
-from normalize import clean_synopsis, episode_number
+from normalize import clean_synopsis, episode_number, overall_episode_number
 
 
 def _cls(name: str) -> str:
@@ -48,12 +48,17 @@ def series_page(page: str, site: str, url: str) -> dict:
         if b:
             label = _text(b[0])
             spe[label.rstrip(':').strip()] = _text(span)[len(label):].strip()
-    nums = []
+    nums, overall, bracketed = [], [], False
     for li in tree.xpath(f'//div[{_cls("eplister")}]//li'):
         num = li.xpath(f'.//div[{_cls("epl-num")}]')
-        n = episode_number(_text(num[0])) if num else None
+        label = _text(num[0]) if num else None
+        n = episode_number(label)
         if n is not None:
             nums.append(n)
+        o = overall_episode_number(label)
+        if o is not None:
+            overall.append(o)
+        bracketed = bracketed or '[' in (label or '')
     title = html.unescape(_text(h1)) if h1 is not None else ''
     return {
         'site': site,
@@ -65,6 +70,8 @@ def series_page(page: str, site: str, url: str) -> dict:
         'type': spe.get('Type') or spe.get('Tipe'),
         'latest_ep': max(nums) if nums else None,
         'first_ep': min(nums) if nums else None,
+        'overall_latest_ep': max(overall) if bracketed and overall else None,
+        'overall_first_ep': min(overall) if bracketed and overall else None,
     }
 
 

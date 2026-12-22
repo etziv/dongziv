@@ -50,9 +50,25 @@ def unique_names(items: list[dict]) -> collections.Counter:
     return collections.Counter(n for x in items for n in x['names'])
 
 
+def readings(rec: dict) -> list[tuple]:
+    """(latest, first) episode as labelled and, on pages with bracketed overall numbers, by those numbers."""
+    out = [(rec.get('latest_ep'), rec.get('first_ep'))]
+    if rec.get('overall_latest_ep') is not None:
+        out.append((rec['overall_latest_ep'], rec.get('overall_first_ep')))
+    return out
+
+
+def episode_span(a: dict, b: dict) -> tuple[tuple, tuple]:
+    """Each side's (latest, first) in the numbering whose latest is closest to the other side's (labelled wins ties)."""
+    def gap(p):
+        la, lb = p[0][0], p[1][0]
+        return abs(la - lb) if la is not None and lb is not None else float('inf')
+    return min(((ra, rb) for ra in readings(a) for rb in readings(b)), key=gap)
+
+
 def pair_features(a: dict, b: dict, uniq_a: collections.Counter, uniq_b: collections.Counter) -> dict:
     shared = a['names'] & b['names']
-    la, lb = a.get('latest_ep'), b.get('latest_ep')
+    (la, fa), (lb, fb) = episode_span(a, b)
     ya, yb = a.get('year'), b.get('year')
     return {
         'cjk': cjk_relation(a, b),
@@ -72,7 +88,7 @@ def pair_features(a: dict, b: dict, uniq_a: collections.Counter, uniq_b: collect
         'head': bool((a['heads'] & (b['full'] | b['heads'])) or (b['heads'] & a['full'])),
         'tail': bool((a['tails'] & b['full']) or (b['tails'] & a['full']) or (a['tails'] & b['tails'])),
         'seqflag': (a['sequel_only'] and bool(a['seasons']), b['sequel_only'] and bool(b['seasons'])),
-        'first': (a.get('first_ep'), b.get('first_ep')),
+        'first': (fa, fb),
         'seasons': (sorted(a['seasons']), sorted(b['seasons'])),
     }
 
