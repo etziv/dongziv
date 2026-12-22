@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-22T16:16:05Z",
+  "generated": "2026-12-22T16:49:57Z",
   "groups": [
     {"anichin": "/100-000-years-of-refining-qi-special-yang-dominates-the-world/", "donghuafast": "3e48be90-9c4c-411a-bb06-8f750290df2a", "donghuaworld": "/anime/one-hundred-thousand-years-of-qi-refining-special/", "dwNumbering": "differs"},
     {"anichin": "/100-000-years-of-refining-qi/", "donghuafast": "78901b65-d225-465c-b50c-27c29193d1ba", "donghuaworld": "/anime/one-hundred-thousand-years-of-qi-refining/", "dwNumbering": "differs"},
@@ -229,5 +229,18 @@
     {"donghuafast": "92f8d970-1b2e-4ae5-9a3c-2f8877ca3cc6", "donghuaworld": "/anime/the-first-order-season-2/", "dwNumbering": "same"},
     {"donghuafast": "a7538226-be92-4b71-b324-ee29a379977e", "donghuaworld": "/anime/jade-dynasty-season-3/", "dwNumbering": "differs"},
     {"donghuafast": "e046273a-ca0d-4d1e-9221-b241d0eedd0d", "donghuaworld": "/anime/apotheosis-become-a-god-season-3/", "dwNumbering": "same"}
+  ],
+  "later": [
+    {"anichin": "/aku-membuat-kesal-jutaan-kultivator/", "donghuaworld": "/anime/i-have-made-millions-of-practitioners-cry/"},
+    {"anichin": "/ancient-supremacy/", "donghuafast": "27808adb-ab63-44e7-ac00-be4311cc9387", "donghuaworld": "/anime/ancient-supremacy/"},
+    {"anichin": "/apotheosis/", "donghuafast": "e046273a-ca0d-4d1e-9221-b241d0eedd0d", "donghuaworld": "/anime/apotheosis-become-a-god-season-3/"},
+    {"anichin": "/fox-spirit-matchmaker-season-9/", "donghuaworld": "/anime/the-fox-spirit-matchmaker-season-13/"},
+    {"anichin": "/jade-dynasty/", "donghuafast": "a7538226-be92-4b71-b324-ee29a379977e", "donghuaworld": "/anime/jade-dynasty-season-3/"},
+    {"anichin": "/jade-dynasty/", "donghuafast": "1e980483-0153-4071-a999-9a7a3d31254d"},
+    {"anichin": "/legend-of-sho/", "donghuaworld": "/anime/legend-of-sho-season-2/"},
+    {"anichin": "/rakshasa-street-season-3/", "donghuaworld": "/anime/rakshasa-street-5/"},
+    {"anichin": "/tales-of-demons-and-gods-season-8/", "donghuaworld": "/anime/tales-of-demons-and-gods/"},
+    {"anichin": "/the-first-order/", "donghuafast": "92f8d970-1b2e-4ae5-9a3c-2f8877ca3cc6", "donghuaworld": "/anime/the-first-order-season-2/"},
+    {"anichin": "/wo-shi-da-shenxian/", "donghuaworld": "/anime/i-am-a-great-god/"}
   ]
 }
