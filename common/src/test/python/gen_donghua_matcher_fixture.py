@@ -50,7 +50,8 @@ def feature_text(f: dict) -> str:
     sa, sb = f['seasons']
     return ';'.join([
         f"cjk={opt(f['cjk'])}", f"acr={b(f['acr'])}", f"nm={f['nm']}", f"nmu={f['nmu']}", f"kind={b(f['kind'])}",
-        f"film={b(f['film'])}", f"seas={f['seas']}", f"ydiff={opt(f['ydiff'])}", f"date={b(f['date'])}",
+        f"film={b(f['film'])}", f"seas={f['seas']}", f"ydiff={opt(f['ydiff'])}", f"ydelta={opt(f['ydelta'])}",
+        f"date={b(f['date'])}",
         f"lat={opt(la)},{opt(lb)}", f"lat_eq={b(f['lat_eq'])}", f"lat_close={b(f['lat_close'])}",
         f"motion={b(f['motion'])}", f"head={b(f['head'])}", f"tail={b(f['tail'])}", f"seqflag={b(qa)},{b(qb)}",
         f"first={opt(fa)},{opt(fb)}", f"seasons={','.join(map(str, sa))}/{','.join(map(str, sb))}",

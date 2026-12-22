@@ -5,8 +5,7 @@ DAYS_RELABELLED = 7
 LONG_RUN = 20
 CUMULATIVE_FIRST = 10
 CUMULATIVE_SPAN = 4
-FAR_OFF_RATIO = 3
-FAR_OFF_YEARS = 2
+FAR_OFF_RATIO = 2
 
 
 def episodes_agree(f: dict) -> bool:
@@ -55,7 +54,7 @@ def cumulative_page(f: dict) -> bool:
 
 def far_off_production(f: dict) -> bool:
     la, lb = f['lat']
-    return bool(f['cjk'] in ('eq', 'base', 'contain') and f['ydiff'] is not None and f['ydiff'] >= FAR_OFF_YEARS
+    return bool(f['cjk'] in ('eq', 'base', 'contain') and f['ydelta'] is not None and f['ydelta'] < 0
                 and la and lb and la >= FAR_OFF_RATIO * lb)
 
 
@@ -126,5 +125,7 @@ def rule_h(f: dict) -> bool:
             head or acr or title_mid or alike_text or (f['seas'] == 'eq' and f['ts'] > 0)):
         return True
     if (head or title_mid) and f['lat_eq'] and min(f['lat']) >= LONG_RUN and f['nm'] >= 1:
+        return True
+    if near_day and (title_mid or head or cjk_eq or cjk_near or f['nm'] >= 1 or alike_text):
         return True
     return name and agree

@@ -92,6 +92,7 @@ def pair_features(a: dict, b: dict, uniq_a: collections.Counter, uniq_b: collect
         'film': a['kind'] == 'film' and b['kind'] == 'film',
         'seas': season_relation(a, b),
         'ydiff': abs(ya - yb) if ya and yb else None,
+        'ydelta': ya - yb if ya and yb else None,
         'date': bool(a['date'] and a['date'] == b['date']),
         'lat': (la, lb),
         'lat_eq': bool(la and la == lb),
