@@ -12,4 +12,4 @@ python main.py --out out/matches.json --previous <current matches.json>
 ```
 
 Then commit only `matches.json` to branch `data` (the plugin reads
-`https://raw.githubusercontent.com/etziv/zivstream/data/matches.json`, cached 6 h on the phone).
+`https://raw.githubusercontent.com/etziv/zivstream-ext/data/matches.json`, cached 6 h on the phone).

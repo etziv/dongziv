@@ -8,7 +8,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 object Matches {
-    private const val URL = "https://raw.githubusercontent.com/etziv/zivstream/data/matches.json"
+    private const val URL = "https://raw.githubusercontent.com/etziv/zivstream-ext/data/matches.json"
     private const val TTL_MS = 6 * 60 * 60 * 1000L
     private const val RETRY_MS = 5 * 60 * 1000L
 

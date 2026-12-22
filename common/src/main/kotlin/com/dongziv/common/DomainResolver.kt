@@ -26,7 +26,7 @@ class DomainResolver(
     storageKey: String = "DONGZIV_DOMAIN_${site.uppercase()}",
 ) {
     companion object {
-        const val REMOTE_DOMAINS = "https://raw.githubusercontent.com/etziv/zivstream/main/domains.json"
+        const val REMOTE_DOMAINS = "https://raw.githubusercontent.com/etziv/zivstream-ext/main/domains.json"
         private const val TAG = "DomainResolver"
         private const val PAGE_TIMEOUT_S = 15L
         private const val FAILED_SEARCH_RETRY_MS = 5 * 60 * 1000L

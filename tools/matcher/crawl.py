@@ -7,7 +7,7 @@ from net import fetch, fetch_all
 
 log = logging.getLogger('matcher')
 
-DOMAINS_URL = 'https://raw.githubusercontent.com/etziv/zivstream/main/domains.json'
+DOMAINS_URL = 'https://raw.githubusercontent.com/etziv/zivstream-ext/main/domains.json'
 ANICHIN_FALLBACK = 'https://anichin.moe'
 DONGHUAWORLD = 'https://donghuaworld.com'
 DONGHUAFAST = 'https://donghuafast.site'

@@ -11,7 +11,7 @@ Repositori ekstensi [CloudStream 3](https://github.com/recloudstream/cloudstream
 2. Masukkan URL berikut:
 
    ```text
-   https://raw.githubusercontent.com/etziv/zivstream/main/repo.json
+   https://raw.githubusercontent.com/etziv/zivstream-ext/main/repo.json
    ```
 
 3. Buka repositori **ZivStream**, lalu instal **Dongziv** dan/atau **LK21**.
