@@ -32,10 +32,6 @@ import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLEncoder
 
-/**
- * LK21 terdiri dari dua situs dengan CMS yang sama: film di lk21official, series di nontondrama.
- * Provider ini menggabungkan keduanya; tiap situs punya domain (dan pendeteksi domain) sendiri.
- */
 class LK21 : MainAPI() {
     override var mainUrl: String
         get() = movies.current
@@ -47,7 +43,6 @@ class LK21 : MainAPI() {
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Movie, TvType.AsianDrama, TvType.TvSeries)
 
-    /** Nilai <body data-web_type> tiap situs. */
     private enum class Site(val webType: String, val label: String) {
         MOVIE("movie", "LK21"),
         SERIES("series", "NontonDrama"),
@@ -57,10 +52,8 @@ class LK21 : MainAPI() {
         const val MOVIE_DOMAIN = "https://tv14.lk21official.cc"
         const val SERIES_DOMAIN = "https://tv1.nontondrama.vip"
 
-        /** Poster di situs hanya disimpan sebagai path relatif ke host ini (data-thumbnail_url). */
         private const val POSTER_BASE = "https://poster.assetsy.de/wp-content/uploads/"
 
-        /** API pencarian kedua situs (data-search_url); wajib Referer/Origin situs, tanpa itu kena Cloudflare. */
         private const val SEARCH_API = "https://gudangvape.com/search.php"
 
         private const val SERVER_TIMEOUT_MS = 10_000L
@@ -74,7 +67,6 @@ class LK21 : MainAPI() {
             DomainResolver(
                 site = "lk21",
                 default = MOVIE_DOMAIN,
-                // www.lk21.de selalu redirect ke domain film yang aktif.
                 landingPages = listOf("https://www.lk21.de/", "https://tele.lk21.de/"),
                 mirrors = (10..20).map { "https://tv$it.lk21official.cc" },
                 isSitePage = { isPage(it, Site.MOVIE) },
@@ -86,9 +78,7 @@ class LK21 : MainAPI() {
             DomainResolver(
                 site = "nontondrama",
                 default = SERIES_DOMAIN,
-                // www.lk21.de/nontondrama -> halaman pengalih LK21 berisi daftar domain resmi.
                 landingPages = listOf("https://www.lk21.de/nontondrama", "https://d21.team/"),
-                // dramamu.lk21.de selalu redirect ke domain aktif; sisanya mirror yang dikenal.
                 mirrors = listOf("https://dramamu.lk21.de", "https://tv2.layanfilem.my") +
                     (1..5).map { "https://tv$it.layanfilem.my" } +
                     (1..12).map { "https://tv$it.nontondrama.vip" },
@@ -100,17 +90,12 @@ class LK21 : MainAPI() {
 
         private fun domains(site: Site) = if (site == Site.MOVIE) movies else series
 
-        /** Host nontondrama (atau mirrornya) -> series; selain itu (termasuk URL relatif) -> film. */
         private fun siteOf(url: String): Site {
             val host = runCatching { URI(url).host }.getOrNull()
             return if (series.isKnownHost(host)) Site.SERIES else Site.MOVIE
         }
     }
 
-    /**
-     * Tiap section: daftar "<web_type>:<path>" dipisah '|'; isi beberapa sumber digabung selang-seling.
-     * Akhiran [ONGOING_ONLY] menyaring kartu series yang belum tamat (situs tidak punya filter status per negara).
-     */
     override val mainPage = mainPageOf(
         "movie:latest|series:latest" to "Terbaru",
         "series:country/south-korea$ONGOING_ONLY|series:country/china$ONGOING_ONLY" to "Ongoing",
@@ -169,7 +154,6 @@ class LK21 : MainAPI() {
                 this.score = score
             }
         }
-        // Kartu series di situs film menunjuk ke /nontondrama?page=<slug> atau /<slug>; slug-nya sama di nontondrama.
         val url = if (site == Site.SERIES) series.rebase(href)
         else "${series.current}/${lk21SeriesSlug(href) ?: href.trim('/').substringAfterLast('/')}"
         return newTvSeriesSearchResponse(title, url, seriesType(section)) {
@@ -186,7 +170,6 @@ class LK21 : MainAPI() {
         val doc = fetch("${domains(site).current}/$path", site)
         val cards = doc.select("div.gallery-grid article, ul.gallery-grid article, main article, article")
         val items = cards
-            // Kartu series tamat: <span class="episode complete">; yang masih berjalan tanpa "complete".
             .filter { source == section || it.selectFirst("span.episode:not(.complete)") != null }
             .mapNotNull { it.toSearchResult(site, section) }
             .distinctBy { it.url }
@@ -198,7 +181,6 @@ class LK21 : MainAPI() {
         val sources = request.data.split('|').map { source ->
             Site.entries.first { source.startsWith("${it.webType}:") } to source.substringAfter(':')
         }
-        // Satu situs gagal tidak mengosongkan section; error baru dilempar bila semua sumber gagal.
         val results = sources.amap { (site, section) ->
             runCatching { listing(site, section, page) }.onFailure { if (it is CancellationException) throw it }
         }
@@ -252,7 +234,6 @@ class LK21 : MainAPI() {
         val target = lk21SeriesSlug(url)?.let { "${series.current}/$it" } ?: url
         val site = siteOf(target)
         var doc = fetch(target, site)
-        // Halaman episode (dari riwayat): pindah ke halaman series lewat tombol "Info".
         if (doc.selectFirst("script#season-data") == null && doc.selectFirst("#player-list") != null) {
             doc.selectFirst("a:has(i.fa-info-circled)")?.attr("href")?.let { doc = fetch(domains(site).rebase(it), site) }
         }
@@ -282,7 +263,6 @@ class LK21 : MainAPI() {
 
         val seasonJson = doc.selectFirst("script#season-data")?.data()
         if (seasonJson.isNullOrBlank()) {
-            // Film, atau entri tunggal (special) di nontondrama: diputar dari halaman ini sendiri.
             return newMovieLoadResponse(title, pageUrl, TvType.Movie, pageUrl) {
                 posterUrl = poster
                 posterHeaders = imageHeaders
@@ -355,11 +335,9 @@ class LK21 : MainAPI() {
     }
 }
 
-/** Situs film menautkan series sebagai /nontondrama?page=<slug> (halaman pengalih JavaScript). */
 internal fun lk21SeriesSlug(url: String): String? =
     Regex("""/nontondrama/?\?page=([^&#]+)""").find(url)?.groupValues?.get(1)
 
-/** Durasi di info-tag film, mis. "3h 16m", "1h", "45m" -> menit. */
 internal fun parseDuration(text: String): Int? {
     val match = Regex("""^(?:(\d+)h)?\s*(?:(\d+)m)?$""").matchEntire(text.trim()) ?: return null
     val (h, m) = match.destructured
@@ -367,11 +345,6 @@ internal fun parseDuration(text: String): Int? {
     return (h.toIntOrNull() ?: 0) * 60 + (m.toIntOrNull() ?: 0)
 }
 
-/**
- * Halaman pengalih resmi LK21 (/nontondrama) memuat daftar domain di JavaScript:
- *   const domains = ['dramamu.lk21.de']; ... domains.push('tv' + i + '.layanfilem.my') ...
- *   const fallbackDomain = 'vip.lk21online.de';
- */
 internal fun parseLk21Redirect(html: String): List<String> {
     val list = Regex("""const\s+domains\s*=\s*\[([^\]]*)]""").find(html)?.groupValues?.get(1)
         ?.let { Regex("""['"]([^'"]+)['"]""").findAll(it).map { m -> m.groupValues[1] }.toList() }.orEmpty()
