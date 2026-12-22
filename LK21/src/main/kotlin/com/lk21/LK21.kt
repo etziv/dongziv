@@ -3,6 +3,8 @@ package com.lk21
 import android.util.Log
 import com.dongziv.common.DomainResolver
 import com.dongziv.common.ExpiringCache
+import com.dongziv.common.isZivFilter
+import com.dongziv.common.parseZivFilter
 import com.dongziv.common.valueOr
 import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.HomePageResponse
@@ -33,6 +35,7 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLEncoder
+import java.util.Calendar
 
 class LK21 : MainAPI() {
     override var mainUrl: String
@@ -65,6 +68,8 @@ class LK21 : MainAPI() {
         private const val PAGE_CACHE_SIZE = 48
 
         private const val ONGOING_ONLY = "#ongoing"
+
+        private const val CARDS = "div.gallery-grid article, ul.gallery-grid article, main article, article"
 
         private fun isPage(doc: Document, site: Site) =
             doc.selectFirst("body[data-web_type=${site.webType}]") != null
@@ -117,6 +122,8 @@ class LK21 : MainAPI() {
 
     private val pages = ExpiringCache<Document>(PAGE_CACHE_TTL_MS, PAGE_CACHE_SIZE)
 
+    val filters: List<Map<String, Any>> by lazy { Lk21Filter.groups(Calendar.getInstance().get(Calendar.YEAR)) }
+
     // ---------------------------------------------------------------- domain
 
     private suspend fun fetch(url: String, site: Site = siteOf(url)): Document {
@@ -163,7 +170,7 @@ class LK21 : MainAPI() {
         val section = source.removeSuffix(ONGOING_ONLY)
         val path = if (page <= 1) section else "$section/page/$page"
         val doc = fetch("${domains(site).current}/$path", site)
-        val cards = doc.select("div.gallery-grid article, ul.gallery-grid article, main article, article")
+        val cards = doc.select(CARDS)
         val items = cards
             .filter { source == section || it.selectFirst("span.episode:not(.complete)") != null }
             .mapNotNull { it.toSearchResult(site, section) }
@@ -172,7 +179,25 @@ class LK21 : MainAPI() {
         return items to hasNext
     }
 
+    private fun Element.toMixedSearchResult() = toSearchResult(Site.MOVIE, section = "")
+
+    private suspend fun filterListing(path: String, page: Int): Pair<List<SearchResponse>, Boolean> {
+        val doc = fetch("${series.current}/$path", Site.SERIES)
+        val items = doc.select(CARDS).mapNotNull { it.toMixedSearchResult() }.distinctBy { it.url }
+        val hasNext = doc.select("ul.pagination a[href]").any { Lk21Filter.linksToPage(it.attr("href"), page + 1) }
+        return items to hasNext
+    }
+
+    private suspend fun filteredPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val path = Lk21Filter.path(parseZivFilter(request.data), page)
+        val (items, hasNext) = runCatching { filterListing(path, page) }
+            .onFailure { if (it is CancellationException) throw it else Log.w(name, "Filter $path: $it") }
+            .getOrDefault(emptyList<SearchResponse>() to false)
+        return newHomePageResponse(request.name, items, hasNext)
+    }
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (isZivFilter(request.data)) return filteredPage(page, request)
         val sources = request.data.split('|').map { source ->
             Site.entries.first { source.startsWith("${it.webType}:") } to source.substringAfter(':')
         }

@@ -5,6 +5,8 @@ import com.dongziv.common.DomainResolver
 import com.dongziv.common.DonghuaMatcher
 import com.dongziv.common.LocalProxy
 import com.dongziv.common.TitleMatcher
+import com.dongziv.common.isZivFilter
+import com.dongziv.common.parseZivFilter
 import com.dongziv.common.valueOr
 import com.lagradost.cloudstream3.DubStatus
 import com.lagradost.cloudstream3.Episode
@@ -110,6 +112,8 @@ class Dongziv : MainAPI() {
 
     private val imageHeaders get() = mapOf("User-Agent" to BROWSER_UA, "Referer" to "$mainUrl/")
 
+    val filters: List<Map<String, Any>> get() = AnichinFilter.groups
+
     // ---------------------------------------------------------------- domain
 
     init {
@@ -214,8 +218,14 @@ class Dongziv : MainAPI() {
             addSub(episode)
         }
 
+    private suspend fun filteredPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val doc = fetch("$mainUrl/${AnichinFilter.path(parseZivFilter(request.data), page)}")
+        val items = doc.selectFirst("div.listupd")?.select("article.bs")?.mapNotNull { it.toSearchResult() }.orEmpty()
+        return newHomePageResponse(request.name, items, hasNext = doc.selectFirst("div.hpage a.r") != null)
+    }
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse =
-        runCatching { cachedMainPage(page, request) }
+        runCatching { if (isZivFilter(request.data)) filteredPage(page, request) else cachedMainPage(page, request) }
             .onFailure { if (it is CancellationException) throw it else Log.w(name, "${request.name}: $it") }
             .getOrElse { newHomePageResponse(request.name, emptyList(), hasNext = false) }
 
